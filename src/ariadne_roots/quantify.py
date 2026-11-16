@@ -293,7 +293,9 @@ def plot_all(
     )
 
     ax.set_xlabel(f"Total length ({config.length_scale_unit})", fontsize=15)
-    ax.set_ylabel(f"Travel distance ({config.length_scale_unit})", fontsize=15)
+    ax.set_ylabel(
+        f"Average travel distance ({config.length_scale_unit})", fontsize=15
+    )
 
     # Set limits to focus on the relevant area (Pareto front centered)
     front_x_min = min(scaled_front_x)
@@ -391,7 +393,7 @@ def save_pareto_html(
             marker=dict(symbol="cross", size=5, color="green", opacity=0.7),
             hovertemplate=(
                 "Total length: %{x:.2f}<br>"
-                "Travel distance: %{y:.2f}<extra></extra>"
+                "Average travel distance: %{y:.2f}<extra></extra>"
             ),
         ))
 
@@ -410,7 +412,7 @@ def save_pareto_html(
         ),
         hovertemplate=(
             "Total length: %{x:.2f}<br>"
-            "Travel distance: %{y:.2f}<br>"
+            "Average travel distance: %{y:.2f}<br>"
             "Alpha: %{customdata:.4f}<extra></extra>"
         ),
     ))
@@ -428,7 +430,7 @@ def save_pareto_html(
         ),
         hovertemplate=(
             f"Actual tree<br>Total length: {actual_x:.2f}<br>"
-            f"Travel distance: {actual_y:.2f}<extra></extra>"
+            f"Average travel distance: {actual_y:.2f}<extra></extra>"
         ),
     ))
 
@@ -445,12 +447,16 @@ def save_pareto_html(
         ),
         hovertemplate=(
             f"Random centroid<br>Total length: {mrand_x:.2f}<br>"
-            f"Travel distance: {mrand_y:.2f}<extra></extra>"
+            f"Average travel distance: {mrand_y:.2f}<extra></extra>"
         ),
     ))
 
     x_label = f"Total length ({unit})" if unit else "Total length"
-    y_label = f"Travel distance ({unit})" if unit else "Travel distance"
+    y_label = (
+        f"Average travel distance ({unit})"
+        if unit
+        else "Average travel distance"
+    )
 
     fig.update_layout(
         title="Pareto front",
@@ -666,8 +672,8 @@ def distance_from_front(front, actual_tree):
     for higher precision (based on Matt Platre's implementation).
 
     Args:
-        actual_tree: Tuple of (total_root_length, total_travel_distance)
-        front: Dict of form {alpha: [total_root_length, total_travel_distance]}
+        actual_tree: Tuple of (total_root_length, average_travel_distance)
+        front: Dict of form {alpha: [total_root_length, average_travel_distance]}
 
     Returns:
         Tuple of (interpolated_alpha, scaling_distance) as Python floats
@@ -722,23 +728,23 @@ def calculate_tradeoff(front, actual_tree):
         (actual_length / steiner_length) / (actual_distance / satellite_distance)
 
     This quantifies the prioritization between minimizing total root length
-    (material cost) and minimizing travel distance (transport efficiency),
-    complementary to the alpha value on the Pareto front.
+    (material cost) and minimizing average travel distance (transport
+    efficiency), complementary to the alpha value on the Pareto front.
 
     - Steiner architecture: Minimizes total root length (material cost)
-    - Satellite architecture: Minimizes travel distance (transport efficiency)
+    - Satellite architecture: Minimizes average travel distance
 
     Args:
-        front: Dict of {alpha: [total_length, travel_distance]} Pareto front points
-        actual_tree: Tuple of (total_root_length, travel_distance)
+        front: Dict of {alpha: [total_length, average_travel_distance]}
+        actual_tree: Tuple of (total_root_length, average_travel_distance)
 
     Returns:
         Dict with Tradeoff metric and component values:
         - Tradeoff: Length_ratio / Distance_ratio
         - Steiner_length: Min total root length on Pareto front
-        - Steiner_distance: Travel distance of the Steiner architecture
+        - Steiner_distance: Average travel distance of the Steiner architecture
         - Satellite_length: Total root length of the Satellite architecture
-        - Satellite_distance: Travel distance of the Satellite architecture
+        - Satellite_distance: Average travel distance of the Satellite architecture
         - Length_ratio: actual_length / steiner_length
         - Distance_ratio: actual_distance / satellite_distance
     """
@@ -761,7 +767,7 @@ def calculate_tradeoff(front, actual_tree):
     steiner_point = min(front_points, key=lambda x: x[0])
     steiner_length, steiner_distance = steiner_point
 
-    # Find Satellite architecture (minimizes travel distance)
+    # Find Satellite architecture (minimizes average travel distance)
     satellite_point = min(front_points, key=lambda x: x[1])
     satellite_length, satellite_distance = satellite_point
 
@@ -777,7 +783,10 @@ def calculate_tradeoff(front, actual_tree):
 
     if satellite_distance == 0:
         distance_ratio = None
-        print("Warning: Satellite travel distance is 0, distance_ratio set to None")
+        print(
+            "Warning: Satellite average travel distance is 0, "
+            "distance_ratio set to None"
+        )
     else:
         distance_ratio = float(actual_distance / satellite_distance)
 
@@ -1045,9 +1054,9 @@ def pareto_calcs(H, n_random=DEFAULT_N_RANDOM, tree_payloads=None):
     """Perform Pareto-related calculations.
 
     The analytical tip-preserving Steiner front is computed with the rigid
-    greedy generator. The analytical randomized Steiner baseline requires an
-    undirected graph. A converted copy is used so the caller's graph is not
-    modified.
+    greedy generator. Travel distance is the average base-to-tip path length.
+    The analytical randomized Steiner baseline requires an undirected graph.
+    A converted copy is used so the caller's graph is not modified.
 
     Args:
         H: NetworkX graph representing the root system (directed or undirected).
@@ -1509,7 +1518,7 @@ def analyze(G, enable_3d=True, n_random=DEFAULT_N_RANDOM, tree_payloads=None):
         H[u][v]["weight"] = point_dist(
             H.nodes[u]["pos"], H.nodes[v]["pos"]
         )
-    digitized_root_length, digitized_travel_distance = graph_costs(
+    digitized_root_length, digitized_average_travel_distance = graph_costs(
         H, critical_nodes=get_critical_nodes(H)
     )
 
@@ -1538,7 +1547,9 @@ def analyze(G, enable_3d=True, n_random=DEFAULT_N_RANDOM, tree_payloads=None):
         H, n_random=n_random, tree_payloads=tree_payloads
     )
     results["Total root length (digitized)"] = float(digitized_root_length)
-    results["Travel distance (digitized)"] = float(digitized_travel_distance)
+    results["Travel distance (digitized)"] = float(
+        digitized_average_travel_distance
+    )
 
     # 3D Pareto analysis is optional (slower: 10,201 iterations vs 101 for 2D)
     if enable_3d:
@@ -2065,7 +2076,11 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=0.5,
     ellipse_y = (actual[1] + radius_t * np.sin(theta)) * scale
 
     x_label = f"Total length ({unit})" if unit else "Total length"
-    y_label = f"Travel distance ({unit})" if unit else "Travel distance"
+    y_label = (
+        f"Average travel distance ({unit})"
+        if unit
+        else "Average travel distance"
+    )
 
     fig = go.Figure()
     fig.add_trace(go.Scatter(
@@ -2086,7 +2101,7 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=0.5,
         hovertemplate=(
             "Actual (straightened)<br>"
             f"Total length: {actual[0] * scale:.2f}<br>"
-            f"Travel distance: {actual[1] * scale:.2f}<extra></extra>"
+            f"Average travel distance: {actual[1] * scale:.2f}<extra></extra>"
         ),
     ))
 
@@ -2475,7 +2490,7 @@ def estimate_rounds_for_region(G, n_samples=5000, region_factor=0.5,
                        edgecolors='none', alpha=0.7, label='Samples')
 
         ax.set_xlabel("Total length", fontsize=13)
-        ax.set_ylabel("Travel distance", fontsize=13)
+        ax.set_ylabel("Average travel distance", fontsize=13)
         ax.set_title(f"Sampling for rounds estimation "
                      f"(region_factor={region_factor})", fontsize=14)
         ax.legend(loc='best', fontsize=10)

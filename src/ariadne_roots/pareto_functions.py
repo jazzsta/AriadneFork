@@ -78,7 +78,7 @@ def straighten_tree(G):
     return H
 
 def graph_costs(G, critical_nodes=None):
-    """Use BFS to compute the wiring cost, conduction delay of a graph G.
+    """Use BFS to compute wiring cost and average travel distance of a graph G.
 
     Args:
         G (nx.Graph): The graph to compute the costs for
@@ -86,16 +86,16 @@ def graph_costs(G, critical_nodes=None):
             nodes are considered.
 
     Returns:
-        total_root_length (float): The wiring cost of the graph. Wiring cost is the total length of
-            the edges in the network.
-        total_travel_distance (float): The conduction delay of the graph. Conduction delay is the sum of
-            the distances from each point to the root. By default, computes conduction
-            delay for all nodes. If you specify a set of critical nodes, then only those
-            nodes are used for computing conduction delay.
+        total_root_length (float): The wiring cost of the graph. Wiring cost is the
+            total length of the edges in the network.
+        average_travel_distance (float): The mean distance from the root base to
+            the measured nodes. With tip-preserving trees this is the mean
+            base-to-tip path length. By default, all non-base nodes contribute;
+            when critical nodes are specified, only those nodes contribute.
     """
     # initialize costs
     total_root_length = 0
-    total_travel_distance = 0
+    average_travel_distance = 0
 
     # dictionary that stores each node's distance to the base_node
     distance_to_base = {}
@@ -149,9 +149,12 @@ def graph_costs(G, critical_nodes=None):
     assert len(visited_nodes) == G.number_of_nodes()
 
     total_root_length = sum(sorted(edge_lengths))
-    total_travel_distance = sum(sorted(travel_distances_to_base))
+    if travel_distances_to_base:
+        average_travel_distance = (
+            sum(travel_distances_to_base) / len(travel_distances_to_base)
+        )
 
-    return total_root_length, total_travel_distance
+    return total_root_length, average_travel_distance
 
 
 def graph_costs_3d_path_tortuosity(G, critical_nodes=None):
@@ -313,14 +316,29 @@ def steiner_points(p1, p2, npoints=10):
     return midpoints
 
 
-def pareto_cost(total_root_length, total_travel_distance, alpha):
-    """Given a wiring cost, a conduction delay, and alpha, computes the overal pareto cost
+def average_metric_effective_alpha(alpha, n_tips):
+    """Map an average-travel alpha to the equivalent cumulative-travel alpha.
 
-    alpha tells us   how much to prioritize each objective. If it's 0, we only care about
-    conduction delay. If it's 1, we only care about wiring cost
+    Minimizing ``alpha * L + (1 - alpha) * D / N`` is equivalent to
+    minimizing ``alpha_eff * L + (1 - alpha_eff) * D`` with
+    ``alpha_eff = N*alpha / (N*alpha + 1 - alpha)``.
+    """
+    if alpha <= 0:
+        return 0.0
+    if alpha >= 1:
+        return 1.0
+    denominator = n_tips * alpha + (1 - alpha)
+    return float(n_tips * alpha / denominator)
+
+
+def pareto_cost(total_root_length, total_travel_distance, alpha):
+    """Compute the weighted Pareto cost.
+
+    alpha tells us how much to prioritize each objective. If it is 0, we only
+    care about travel distance. If it is 1, we only care about wiring cost.
 
     total_root_length: the wiring cost (a.k.a. the material cost)
-    total_travel_distance: the conduction delay (a.k.a. the satellite cost)
+    total_travel_distance: the travel-distance cost
     """
     assert 0 <= alpha <= 1
 
@@ -598,6 +616,10 @@ def pareto_steiner_fast_analytical_preserve_tips_semi_random(
     included, is drawn at random; with ``optimization_rounds=r`` the first ``r``
     connections follow the Pareto-greedy rule and the rest are random.
 
+    ``alpha`` is the trade-off weight for average travel distance per tip.
+    Internally it is converted to the equivalent cumulative-travel weight
+    because the greedy cost calculations use path lengths.
+
     If the construction cannot connect every tip, the partial tree is rejected:
     the function returns ``None`` (or ``(None, frames)`` when ``record=True``).
     """
@@ -607,6 +629,8 @@ def pareto_steiner_fast_analytical_preserve_tips_semi_random(
 
     base_node = 0
     critical_nodes = get_critical_nodes(G)
+    n_tips = sum(1 for node in critical_nodes if node != 0)
+    alpha = average_metric_effective_alpha(alpha, n_tips)
     min_length = get_min_lateral_length(G, min_length_factor)
 
     H = nx.Graph()
@@ -759,7 +783,8 @@ def pareto_steiner_fast(
     """Run the semi-randomized analytical generator in fully greedy mode.
 
     ``optimization_rounds`` is set to the total number of tips plus the base,
-    so every decision is greedy. This is the UI's replacement for the separate
+    so every decision is greedy. The travel-distance objective is the average
+    base-to-tip path length. This is the UI's replacement for the separate
     deterministic analytical implementation.
     """
     return pareto_steiner_fast_analytical_preserve_tips_semi_random(
@@ -1228,12 +1253,12 @@ def random_tree_3d_path_tortuosity(G):
 
 
 def pareto_front(G, tree_payloads=None):
-    """Given a graph G, compute the Pareto front of optimal solutions for the wiring cost and conduction delay.
+    """Compute the Pareto front for wiring cost and average travel distance.
 
     The front is computed with :func:`pareto_steiner_fast` for every alpha in
-    ``DEFAULT_ALPHAS``.  Alpha controls the trade-off between wiring cost and
-    conduction delay: lower alpha favours short travel distance, while higher
-    alpha favours short total root length.
+    ``DEFAULT_ALPHAS``. Alpha controls the trade-off between wiring cost and
+    average travel distance per tip: lower alpha favours short travel distance,
+    while higher alpha favours short total root length.
 
     Args:
         G (nx.Graph): The graph to compute the Pareto front for
@@ -1241,8 +1266,10 @@ def pareto_front(G, tree_payloads=None):
         compact geometry payloads keyed by the same alpha keys as ``front``
         so HTML reports can draw a tree for each front point.
     Returns:
-        front (dict): A dictionary of edge_lengths, travel_distances_to_base for each alpha value on the front
-        actual (tuple): The actual total_root_length, total_travel_distance of the original plant
+        front (dict): A dictionary of edge lengths and average travel distances
+        for each alpha value on the front
+        actual (tuple): The actual total root length and average travel distance
+        of the original plant
     """
     for u, v in G.edges():
         if 'weight' not in G[u][v]:
@@ -1261,10 +1288,10 @@ def pareto_front(G, tree_payloads=None):
     def add_tree(key, tree):
         if tree is None:
             return
-        total_root_length, total_travel_distance = graph_costs(
+        total_root_length, average_travel_distance = graph_costs(
             tree, critical_nodes=critical_nodes
         )
-        front[key] = [total_root_length, total_travel_distance]
+        front[key] = [total_root_length, average_travel_distance]
         if serialize_tree is not None:
             tree_payloads[key] = serialize_tree(tree, None, None)
 
@@ -1324,9 +1351,10 @@ def _tree_hover_payload(tree, rounds, alpha):
 def random_steiner_wrapper_analytical(G, n, optimization_rounds=0):
     """Random baseline using the analytical tip-preserving Steiner generator.
 
-    This is the 0.3 UI baseline: it uses the same continuous (analytical)
+    This is the UI baseline: it uses the same continuous (analytical)
     attachment rule as the optimal front, with ``optimization_rounds=0`` so
-    every connection is drawn randomly.
+    every connection is drawn randomly. Travel distance is reported as the
+    average base-to-tip path length.
     """
     costs, trees = [], []
     for _ in range(n):
