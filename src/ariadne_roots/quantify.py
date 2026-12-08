@@ -16,22 +16,19 @@ import math
 import logging
 from pathlib import Path
 
-from scipy.spatial import ConvexHull  # Import ConvexHull class
 from matplotlib.colors import hsv_to_rgb, LinearSegmentedColormap, to_hex
 from matplotlib.patches import Rectangle
 from networkx.readwrite import json_graph
 
 from ariadne_roots.pareto_functions import (
     pareto_front,
+    pareto_front_excess_best,
     pareto_steiner_fast_analytical_preserve_tips_semi_random,
-    pareto_front_3d_path_tortuosity,
-    random_tree_3d_path_tortuosity,
     get_critical_nodes,
     straighten_tree,
     graph_costs,
     point_dist,
     _tree_hover_payload,
-    random_steiner_wrapper_analytical,
 )
 from ariadne_roots import config
 
@@ -710,6 +707,174 @@ def distance_from_front(front, actual_tree):
     return interpolated_alpha, float(dist1)
 
 
+def _tree_path_capacities(tree, base_node=0):
+    """Return tip paths, edge capacities, and total length/travel costs."""
+    if tree.is_directed():
+        tree = tree.to_undirected()
+    if not nx.is_tree(tree):
+        raise ValueError("tree metric requires a tree")
+    if base_node not in tree:
+        raise ValueError("base_node is not in the tree")
+
+    tips = [
+        node
+        for node in tree.nodes()
+        if node != base_node and tree.degree(node) == 1
+    ]
+
+    def edge_length(u, v):
+        data = tree[u][v]
+        if "weight" in data:
+            return float(data["weight"])
+        if "pos" in tree.nodes[u] and "pos" in tree.nodes[v]:
+            return float(
+                point_dist(tree.nodes[u]["pos"], tree.nodes[v]["pos"])
+            )
+        raise ValueError(
+            "each edge needs a weight or both nodes need positions"
+        )
+
+    edge_lengths = {}
+    for u, v in tree.edges():
+        key = (min(u, v), max(u, v))
+        edge_lengths[key] = edge_length(u, v)
+
+    paths = {}
+    capacities = {}
+    for tip in tips:
+        path = nx.shortest_path(tree, source=base_node, target=tip)
+        paths[tip] = path
+        for u, v in zip(path[:-1], path[1:]):
+            key = (min(u, v), max(u, v))
+            capacities[key] = capacities.get(key, 0) + 1
+
+    total_length = float(sum(edge_lengths.values()))
+    weighted_capacity = float(
+        sum(
+            length * capacities.get(key, 0)
+            for key, length in edge_lengths.items()
+        )
+    )
+    return (
+        tips,
+        paths,
+        capacities,
+        edge_lengths,
+        total_length,
+        weighted_capacity,
+    )
+
+
+def ramosity(tree, base_node=0, return_details=False):
+    """Compute Ramosity of a rooted RSA.
+
+    For each tip ``i``, let ``P_i`` be the edges on the base-to-tip path,
+    ``p_i`` their total length, ``c_e`` (capacity) the number of tip paths that use
+     edge ``e``, and
+
+        q_i = sum_{e in P_i} c_e * length_e.
+
+    Ramosity is the tip-equalized mean relative sharing overhead:
+
+        R = (1 / N) * sum_i (q_i - p_i) / q_i
+          = 1 - (1 / N) * sum_i p_i / q_i.
+
+    A satellite tree has every capacity equal to 1, so ``q_i = p_i`` and
+    ``R = 0``. Shared branching increases Ramosity.
+    """
+    (
+        tips,
+        paths,
+        capacities,
+        edge_lengths,
+        total_length,
+        cumulative_travel,
+    ) = _tree_path_capacities(tree, base_node=base_node)
+
+    tip_terms = {}
+    path_lengths = {}
+    capacity_weighted_lengths = {}
+    terms = []
+    for tip, path in paths.items():
+        physical_length = 0.0
+        weighted_length = 0.0
+        for u, v in zip(path[:-1], path[1:]):
+            key = (min(u, v), max(u, v))
+            length = edge_lengths[key]
+            physical_length += length
+            weighted_length += length * capacities.get(key, 1)
+        path_lengths[tip] = physical_length
+        capacity_weighted_lengths[tip] = weighted_length
+        if weighted_length > 0:
+            term = float(
+                (weighted_length - physical_length) / weighted_length
+            )
+        else:
+            term = float("nan")
+        tip_terms[tip] = term
+        terms.append(term)
+
+    value = float(np.mean(terms)) if terms else float("nan")
+    if not np.isfinite(value):
+        value = float("nan")
+
+    details = {
+        "ramosity": value,
+        "tip_terms": tip_terms,
+        "path_lengths": path_lengths,
+        "capacity_weighted_lengths": capacity_weighted_lengths,
+        "capacities": capacities,
+        "edge_lengths": edge_lengths,
+        "tips": tips,
+        "paths": paths,
+        "total_length": total_length,
+        "cumulative_travel": cumulative_travel,
+    }
+    return details if return_details else value
+
+
+def centered_ramosity(tree, base_node=0, return_details=False):
+    """Compute Centered Ramosity of a rooted RSA.
+
+    With total root length ``L_total`` and cumulative base-to-tip travel
+    ``T_total = sum_i p_i``:
+
+        R_c = (T_total - L_total) / T_total
+            = 1 - L_total / T_total.
+
+    A satellite tree has ``L_total = T_total``, so ``R_c = 0``. Shared
+    branching increases ``R_c``.
+    """
+    (
+        tips,
+        paths,
+        capacities,
+        edge_lengths,
+        total_length,
+        cumulative_travel,
+    ) = _tree_path_capacities(tree, base_node=base_node)
+    value = (
+        (cumulative_travel - total_length) / cumulative_travel
+        if cumulative_travel > 0
+        else float("nan")
+    )
+    if not np.isfinite(value):
+        value = float("nan")
+
+    details = {
+        "centered_ramosity": value,
+        "total_length": total_length,
+        "cumulative_travel": cumulative_travel,
+        "capacities": capacities,
+        "edge_lengths": edge_lengths,
+        "tips": tips,
+        "paths": paths,
+    }
+    return details if return_details else value
+
+
+
+
 def calculate_tradeoff(front, actual_tree):
     """Calculate a tradeoff metric comparing the actual root to optimal architectures.
 
@@ -730,6 +895,25 @@ def calculate_tradeoff(front, actual_tree):
     This quantifies the prioritization between minimizing total root length
     (material cost) and minimizing average travel distance (transport
     efficiency), complementary to the alpha value on the Pareto front.
+
+    Centered Ramosity interpretation:  If the actual tree has total length
+    ``L_A``, average travel distance ``D_A``, and ``N`` tips, its centered
+    ramosity is
+
+        R_c,A = 1 - L_A / (N * D_A) = (N * D_A - L_A) / (N * D_A).
+
+    Define the front-corner reference
+
+        R_c,ref = 1 - L_S / (N * D_T),
+
+    where ``L_S`` is the Steiner (minimum-len gth) front length and ``D_T`` is
+    the Satellite (minimum-average-travel) front distance. Then
+
+        Tradeoff = (1 - R_c,A) / (1 - R_c,ref).
+
+    Thus the tradeoff metric is the complement of centered ramosity,
+    normalized by the front's own corner ratio. It is a relative position
+    metric, not an absolute geometric sharing measure.
 
     - Steiner architecture: Minimizes total root length (material cost)
     - Satellite architecture: Minimizes average travel distance
@@ -969,170 +1153,6 @@ REGION_CLASSIFICATION_FIELDS = (
     "local_alpha_ci_high",
 )
 
-# Measurements derived directly from the digitized graph. These are written to
-# report_rsa_*.csv and do not use the straightened RSA or the Pareto front.
-RSA_MEASUREMENT_FIELDS = (
-    "Total root length (digitized)",
-    "Travel distance (digitized)",
-    "PR length",
-    "PR_minimal_length",
-    "Basal Zone length",
-    "Branched Zone length",
-    "Apical Zone length",
-    "Mean LR lengths",
-    "Mean LR minimal lengths",
-    "Median LR lengths",
-    "Median LR minimal lengths",
-    "sum LR minimal lengths",
-    "Mean LR angles",
-    "Median LR angles",
-    "LR count",
-    "LR density",
-    "Branched Zone density",
-    "LR lengths",
-    "LR angles",
-    "LR minimal lengths",
-    "Barycenter x displacement",
-    "Barycenter y displacement",
-    "Total minimal Distance",
-    "Tortuosity",
-    "Convex Hull Area",
-)
-
-# Measurements derived from the straightened RSA, the Pareto front, and the
-# random baselines. These are written to report_pareto_*.csv.
-PARETO_ANALYSIS_FIELDS = (
-    "Total root length",
-    "Travel distance",
-    "alpha",
-    "scaling distance to front",
-    "Total root length (random)",
-    "Travel distance (random)",
-    "alpha (random)",
-    "scaling (random)",
-    "Tradeoff",
-    "Steiner_length",
-    "Steiner_distance",
-    "Satellite_length",
-    "Satellite_distance",
-    "Length_ratio",
-    "Distance_ratio",
-) + REGION_CLASSIFICATION_FIELDS
-
-# Internal result keys use the unambiguous "(digitized)" / straightened names.
-# The CSV reports use the shorter public names shown here.
-_RSA_OUTPUT_NAMES = {
-    "Total root length (digitized)": "Total root length",
-    "Travel distance (digitized)": "Travel distance",
-}
-_PARETO_OUTPUT_NAMES = {
-    "Total root length": "Total root length (straightened)",
-    "Travel distance": "Travel distance (straightened)",
-}
-
-
-def split_analysis_results(results):
-    """Split analyze() output into digitized-RSA and Pareto result dictionaries.
-
-    ``filename`` is not included; the caller should add it to both returned
-    dictionaries. 3D results are handled as a separate report by the caller.
-    """
-    rsa_results = {}
-    for field in RSA_MEASUREMENT_FIELDS:
-        if field in results:
-            rsa_results[_RSA_OUTPUT_NAMES.get(field, field)] = results[field]
-
-    pareto_results = {}
-    for field in PARETO_ANALYSIS_FIELDS:
-        if field in results:
-            pareto_results[_PARETO_OUTPUT_NAMES.get(field, field)] = results[field]
-
-    return rsa_results, pareto_results
-
-
-def pareto_calcs(H, n_random=DEFAULT_N_RANDOM, tree_payloads=None):
-    """Perform Pareto-related calculations.
-
-    The analytical tip-preserving Steiner front is computed with the rigid
-    greedy generator. Travel distance is the average base-to-tip path length.
-    The analytical randomized Steiner baseline requires an undirected graph.
-    A converted copy is used so the caller's graph is not modified.
-
-    Args:
-        H: NetworkX graph representing the root system (directed or undirected).
-        n_random: Number of analytical random trees used for the baseline.
-        tree_payloads: Optional mutable dict. When provided, it is filled with
-            compact ``"front"``, ``"actual"``, and ``"randoms"`` tree payloads
-            for HTML hover panels. It does not affect the CSV results.
-
-    Returns:
-        results, front, randoms
-    """
-    H_pareto = H.to_undirected()
-
-    front_tree_payloads = {} if tree_payloads is not None else None
-
-    front, actual = pareto_front(
-        H_pareto,
-        tree_payloads=front_tree_payloads,
-    )
-
-    if tree_payloads is not None:
-        ordered_keys = sorted(front, key=lambda alpha: front[alpha][0])
-        tree_payloads["front"] = [
-            front_tree_payloads[alpha]
-            for alpha in ordered_keys
-            if alpha in front_tree_payloads
-        ]
-    mactual, sactual = actual
-
-    # Calculate tradeoff metrics
-    tradeoff_info = calculate_tradeoff(front, actual)
-
-    plant_alpha, plant_scaling = distance_from_front(front, actual)
-
-    randoms, random_trees = random_steiner_wrapper_analytical(
-        H_pareto, n_random, optimization_rounds=0
-    )
-
-    if tree_payloads is not None:
-        tree_payloads["actual"] = _tree_hover_payload(
-            straighten_tree(H_pareto), None, None
-        )
-        tree_payloads["randoms"] = [
-            _tree_hover_payload(tree, None, None)
-            for tree in random_trees
-        ]
-
-    # centroid of randoms
-    if randoms:
-        mrand = float(np.mean([x[0] for x in randoms]))
-        srand = float(np.mean([x[1] for x in randoms]))
-        rand_alpha, rand_scaling = distance_from_front(front, (mrand, srand))
-    else:
-        mrand = float("nan")
-        srand = float("nan")
-        rand_alpha = float("nan")
-        rand_scaling = float("nan")
-
-    # assemble dict for export
-    results = {
-        "Total root length": float(mactual),
-        "Travel distance": float(sactual),
-        "alpha": float(plant_alpha),
-        "scaling distance to front": float(plant_scaling),
-        "Total root length (random)": mrand,
-        "Travel distance (random)": srand,
-        "alpha (random)": float(rand_alpha),
-        "scaling (random)": float(rand_scaling),
-    }
-
-    # Merge tradeoff metrics into results
-    results.update(tradeoff_info)
-
-    return results, front, randoms
-
-
 def classify_region(
     H,
     front,
@@ -1145,20 +1165,24 @@ def classify_region(
     unit="",
     progress_callback=None,
     verbose=False,
+    min_length=None,
+    multiple_base_connections=False,
 ):
     """Classify a root by its local optimization level and trade-off direction.
 
     Thin UI-oriented wrapper around
     ``exploration.estimate_rounds_for_region``. It reuses the Pareto front and
-    straightened-tree reference already computed by :func:`pareto_calcs`,
-    optionally saves the sampling plot, and returns only the dimensionless
-    fields that belong in the Pareto CSV report.
+    straightened-tree reference already computed by
+    :func:`ariadne_roots.analyze.pareto_calcs`, optionally saves the sampling
+    plot, and returns only the dimensionless fields that belong in the Pareto
+    CSV report.
 
     Args:
         H: NetworkX graph representing the root system.
-        front: Pareto front dict from :func:`pareto_calcs`.
+        front: Pareto front dict from
+            :func:`ariadne_roots.analyze.pareto_calcs`.
         actual: Straightened-tree (wiring, travel) reference from
-            :func:`pareto_calcs`.
+            :func:`ariadne_roots.analyze.pareto_calcs`.
         n_samples: Number of semi-random architectures to sample.
         region_factor: Ellipse semi-axis scale as a fraction of the actual
             tree's scaling distance to the front.
@@ -1169,6 +1193,8 @@ def classify_region(
         progress_callback: Optional callable(done, total, n_inside) invoked
             during semi-random tree generation.
         verbose: Print progress from the sampling routine.
+        multiple_base_connections: If True, sample the variant for
+            multiple connections to the root base.
 
     Returns:
         dict with the six region-classification CSV fields.
@@ -1186,6 +1212,8 @@ def classify_region(
         progress_callback=progress_callback,
         verbose=verbose,
         collect_trees=save_html_path is not None,
+        min_length=min_length,
+        multiple_base_connections=multiple_base_connections,
     )
 
     if save_html_path is not None:
@@ -1208,91 +1236,6 @@ def classify_region(
         "local_alpha_ci_low": as_float(sampling["alpha_ci_low"]),
         "local_alpha_ci_high": as_float(sampling["alpha_ci_high"]),
     }
-
-
-def pareto_calcs_3d_path_tortuosity(H):
-    """Perform Pareto-related calculations using 3D Pareto Front with path tortuosity.
-
-    Uses the multiplicative ε-indicator to measure distance from the Pareto front.
-    Returns interpolated (α, β, γ) parameters and epsilon components.
-
-    Args:
-        H (nx.Graph): NetworkX graph representing the root system.
-
-    Returns:
-        tuple: (results_dict, front, randoms) where results_dict contains:
-            - Total root length, Travel distance, Path tortuosity (actual tree)
-            - alpha_3d, beta_3d, gamma_3d (interpolated Pareto weights)
-            - epsilon_3d (multiplicative ε-indicator)
-            - epsilon_3d_material/transport/coverage (ratio components)
-            - Same fields for random trees with "(random)" suffix
-            - Corner costs: Steiner_*_3d, Satellite_*_3d, Coverage_*_3d
-    """
-    # Calculate the Pareto front using the 3D path tortuosity
-    front, actual = pareto_front_3d_path_tortuosity(H)
-    # Extract the actual tree values
-    # mactual is the total root length, sactual is the total travel distance, and pactual is the path tortuosity
-    mactual, sactual, pactual = actual
-
-    # Calculate the epsilon indicator and interpolated (alpha, beta, gamma)
-    plant_result = distance_from_front_3d(front, actual)
-
-    # Generate random trees
-    randoms = random_tree_3d_path_tortuosity(H)
-
-    # Calculate the mean costs of the random trees
-    mrand = float(np.mean([x[0] for x in randoms]))
-    srand = float(np.mean([x[1] for x in randoms]))
-    prand = float(np.mean([x[2] for x in randoms]))
-
-    # Calculate epsilon indicator for the random tree centroid
-    rand_result = distance_from_front_3d(front, (mrand, srand, prand))
-
-    # Extract corner costs from plant_result (same for both calls)
-    corner_costs = plant_result["corner_costs"]
-
-    # Assemble the results dictionary with _3d suffix for 3D-specific fields
-    results = {
-        # Actual tree measurements (same names as 2D for shared fields)
-        "Total root length": float(mactual),
-        "Travel distance": float(sactual),
-        "Path tortuosity": float(pactual),
-        # Interpolated Pareto parameters
-        "alpha_3d": plant_result["alpha"],
-        "beta_3d": plant_result["beta"],
-        "gamma_3d": plant_result["gamma"],
-        # Epsilon indicator (distance from front)
-        "epsilon_3d": plant_result["epsilon"],
-        # Epsilon components (which dimension drives epsilon)
-        "epsilon_3d_material": plant_result["epsilon_components"]["material"],
-        "epsilon_3d_transport": plant_result["epsilon_components"]["transport"],
-        "epsilon_3d_coverage": plant_result["epsilon_components"]["coverage"],
-        # Random tree measurements
-        "Total root length (random)": mrand,
-        "Travel distance (random)": srand,
-        "Path tortuosity (random)": prand,
-        # Random tree Pareto parameters
-        "alpha_3d (random)": rand_result["alpha"],
-        "beta_3d (random)": rand_result["beta"],
-        "gamma_3d (random)": rand_result["gamma"],
-        "epsilon_3d (random)": rand_result["epsilon"],
-        # Random tree epsilon components
-        "epsilon_3d_material (random)": rand_result["epsilon_components"]["material"],
-        "epsilon_3d_transport (random)": rand_result["epsilon_components"]["transport"],
-        "epsilon_3d_coverage (random)": rand_result["epsilon_components"]["coverage"],
-        # Corner architecture reference costs
-        "Steiner_length_3d": corner_costs["steiner"][0],
-        "Steiner_distance_3d": corner_costs["steiner"][1],
-        "Steiner_tortuosity_3d": corner_costs["steiner"][2],
-        "Satellite_length_3d": corner_costs["satellite"][0],
-        "Satellite_distance_3d": corner_costs["satellite"][1],
-        "Satellite_tortuosity_3d": corner_costs["satellite"][2],
-        "Coverage_length_3d": corner_costs["coverage"][0],
-        "Coverage_distance_3d": corner_costs["coverage"][1],
-        "Coverage_tortuosity_3d": corner_costs["coverage"][2],
-    }
-
-    return results, front, randoms
 
 
 ### CONVEX HULL calculations
@@ -1481,184 +1424,6 @@ def calculate_distance(p1, p2):
     return math.sqrt((p1[0] - p2[0]) ** 2 + (p1[1] - p2[1]) ** 2)
 
 
-def analyze(G, enable_3d=True, n_random=DEFAULT_N_RANDOM, tree_payloads=None):
-    """Report basic root metrics for a given graph.
-
-    Args:
-        G: NetworkX graph representing the root system.
-        enable_3d: If True, compute 3D Pareto analysis (slower).
-                   If False, return empty 3D results.
-        n_random: Number of analytical random trees used for the 2D
-                  random baseline.
-        tree_payloads: Optional mutable dict filled with compact actual/random
-                  tree payloads for the interactive Pareto HTML hover panel.
-
-    Returns:
-        Tuple of (results, front, randoms, results_3d, front_3d, randoms_3d).
-        When enable_3d=False, results_3d, front_3d, randoms_3d are empty.
-    """
-    # check that graph is indeed a tree (acyclic, undirected, connected)
-    assert nx.is_tree(G)
-
-    # independent deep copy of G, with LRs below threshold excluded
-    H = copy.deepcopy(G)
-
-    # find top ("root") node
-    for node in H.nodes(data="pos"):
-        if node[1] == [0, 0]:
-            root_node = node[0]
-    # the pareto functions are hardcoded to assume node 0 is the top.
-
-    assert root_node == 0
-
-    # Digitized costs for report_rsa_*.csv. These use every traced segment and
-    # are not based on the straightened network. Set the weights explicitly so
-    # these values match the 3D actual-tree costs, which use the same graph.
-    for u, v in H.edges():
-        H[u][v]["weight"] = point_dist(
-            H.nodes[u]["pos"], H.nodes[v]["pos"]
-        )
-    digitized_root_length, digitized_average_travel_distance = graph_costs(
-        H, critical_nodes=get_critical_nodes(H)
-    )
-
-    # PR len
-    len_PR = calc_len_PR(H, root_node)
-    # print('PR length is:', len_PR)
-
-    # LR len/number
-    LR_info = calc_len_LRs(H)
-    num_LRs = len(LR_info)
-    lens_LRs = [x[0] for x in LR_info.values()]
-    angles_LRs = [x[1] for x in LR_info.values()]
-    # print('LR lengths are:', lens_LRs)
-    # print('Set point angles are:', angles_LRs)
-
-    # primary LR density
-    density_LRs = num_LRs / len_PR
-    # print('LR density is:', num_LRs/len_PR)
-
-    # Calculate the Euclidean distance between the uppermost node and the lowermost node of the primary root
-    uppermost_node_pos = H.nodes[root_node]["pos"]
-    lowermost_node_pos = find_lowermost_node_of_primary_root(H, root_node)
-    distance_root = calculate_distance(uppermost_node_pos, lowermost_node_pos)
-
-    results, front, randoms = pareto_calcs(
-        H, n_random=n_random, tree_payloads=tree_payloads
-    )
-    results["Total root length (digitized)"] = float(digitized_root_length)
-    results["Travel distance (digitized)"] = float(
-        digitized_average_travel_distance
-    )
-
-    # 3D Pareto analysis is optional (slower: 10,201 iterations vs 101 for 2D)
-    if enable_3d:
-        results_3d, front_3d, randoms_3d = pareto_calcs_3d_path_tortuosity(H)
-    else:
-        results_3d, front_3d, randoms_3d = {}, {}, []
-
-    # Calculate lateral root distances with lengths and first-to-last distances
-    lateral_root_info = calc_len_LRs_with_distances(H)
-    num_LRs = len(lateral_root_info)
-
-    # Extract lengths and distances
-    lens_LRs = [info[0] for info in lateral_root_info.values()]
-    distances_LRs = [info[1] for info in lateral_root_info.values()]
-
-    # Convex Hull calculations
-    points = np.array([H.nodes[node]["pos"] for node in H.nodes()])
-    hull = ConvexHull(points)
-
-    # Barycenter (centroid) of the Convex Hull
-    # Centroid formula: (mean x, mean y) of the vertices of the convex hull
-    hull_points = points[hull.vertices]
-    barycenter_x = np.mean(hull_points[:, 0])
-    barycenter_y = np.mean(hull_points[:, 1])
-    barycenter = (barycenter_x, barycenter_y)
-
-    # Find the uppermost node (node with the minimum y-coordinate)
-    uppermost_node = min(H.nodes(data="pos"), key=lambda node: node[1][1])
-    uppermost_node_pos = uppermost_node[1]
-
-    # Build quadrilateral (barycenter and uppermost node form the quadrilateral)
-    barycenter_y_displacement = abs(
-        barycenter_y - uppermost_node_pos[1]
-    )  # Displacement in y-direction
-    barycenter_x_displacement = abs(
-        barycenter_x - uppermost_node_pos[0]
-    )  # Displacement in x-direction
-
-    # Calculate Branched, Basal, and Apical Zones
-    zone_lengths = calc_zones(H, root_node)
-    branched_zone_length = zone_lengths["branched_zone_length"]
-    basal_zone_length = zone_lengths["basal_zone_length"]
-    apical_zone_length = zone_lengths["apical_zone_length"]
-
-    # Ensure basal zone length is 0 if it equals the primary root length
-    if basal_zone_length == len_PR:
-        basal_zone_length = 0
-
-    # Branched Zone density
-
-    branched_zone_density = (
-        num_LRs / branched_zone_length if branched_zone_length != 0 else 0
-    )
-
-    # Calculate mean and median (convert to Python floats for clean CSV serialization)
-    mean_LR_lengths = float(np.mean(lens_LRs))
-    median_LR_lengths = float(np.median(lens_LRs))
-    median_LR_angles = float(np.median(angles_LRs))
-    mean_LR_angles = float(np.mean(angles_LRs))
-    mean_LR_distances = float(np.mean(distances_LRs))
-    median_LR_distances = float(np.median(distances_LRs))
-    sum_LR_distances = float(np.sum(distances_LRs))
-
-    # Calculate the total distance (sum of LR distances and PR minimal distance)
-    total_distance = sum_LR_distances + distance_root
-
-    # Add lateral root lengths and distances to the results dictionary
-    results["PR length"] = len_PR
-    results["PR_minimal_length"] = distance_root
-    results["Basal Zone length"] = basal_zone_length
-    results["Branched Zone length"] = branched_zone_length
-    results["Apical Zone length"] = apical_zone_length
-    results["Mean LR lengths"] = mean_LR_lengths
-    results["Mean LR minimal lengths"] = mean_LR_distances
-    results["Median LR lengths"] = median_LR_lengths
-    results["Median LR minimal lengths"] = median_LR_distances
-    results["sum LR minimal lengths"] = sum_LR_distances
-    results["Mean LR angles"] = mean_LR_angles
-    results["Median LR angles"] = median_LR_angles
-    results["LR count"] = num_LRs
-    results["LR density"] = density_LRs
-    results["Branched Zone density"] = branched_zone_density
-    # Convert list elements to Python floats for clean CSV serialization
-    results["LR lengths"] = [float(x) for x in lens_LRs]
-    results["LR angles"] = [float(x) for x in angles_LRs]
-    results["LR minimal lengths"] = [float(x) for x in distances_LRs]
-    results["Barycenter x displacement"] = float(barycenter_x_displacement)
-    results["Barycenter y displacement"] = float(barycenter_y_displacement)
-    results["Total minimal Distance"] = (
-        total_distance  # Add the total distance to the results
-    )
-
-    # Calculate the material cost (total root length)
-    Total_root_length = len_PR + sum(lens_LRs)
-
-    # Calculate the ratio of the material cost with the Total minimal Distance
-    material_distance_ratio = Total_root_length / total_distance
-
-    results["Tortuosity"] = material_distance_ratio
-
-    # Calculating convex hull area
-    points = np.array([H.nodes[node]["pos"] for node in H.nodes()])
-    hull = ConvexHull(points)
-    convex_hull_area = hull.volume  # Convex hull area in 2D is the same as its volume
-
-    results["Convex Hull Area"] = float(convex_hull_area)
-
-    return results, front, randoms, results_3d, front_3d, randoms_3d
-
 def _optimization_colorscale(n_colors=256):
     """Return the HSV color scale used for the optimization-level colorbar."""
     hue_values = np.linspace(0, 0.67, n_colors)
@@ -1669,79 +1434,82 @@ def _optimization_colorscale(n_colors=256):
     return [[i / (n_colors - 1), to_hex(rgb[i])] for i in range(n_colors)]
 
 
-def _colorbar_marker_script(mean_norm):
-    """Return JavaScript that draws the mean-optimization marker on the colorbar."""
-    mean_json = "null" if mean_norm is None else repr(float(mean_norm))
+def _add_absorption_strip(fig, mean_norm, colorscale, row=1, col=2):
+    """Add a native vertical absorption strip with a dark marker stripe.
 
-    script = r"""
-(function () {
-  const gd = document.getElementById("{plot_id}");
-  if (!gd) return;
+    Plotly's native colorbar cannot host an arbitrary overlay, so the
+    sampling plot uses a narrow heatmap subplot as the colorbar. It shares the
+    optimization colorscale and draws the mean level as a native shape.
+    """
+    import plotly.graph_objects as go
 
-  const meanOptimization = __MEAN__;
+    levels = np.linspace(0.0, 1.0, 256)
+    fig.add_trace(
+        go.Heatmap(
+            z=np.column_stack([levels, levels]),
+            x=[0.0, 1.0],
+            y=levels,
+            colorscale=colorscale,
+            zmin=0.0,
+            zmax=1.0,
+            showscale=False,
+            hoverinfo="skip",
+        ),
+        row=row,
+        col=col,
+    )
+    if mean_norm is not None:
+        level = max(0.0, min(1.0, float(mean_norm)))
+        fig.add_hline(
+            y=level,
+            line_color="black",
+            line_width=3,
+            row=row,
+            col=col,
+        )
 
-  // ------------------------------------------------------------------
-  // Optimization-level marker, drawn as an SVG overlay on the actual
-  // colorbar rectangle. It is appended to the main SVG so it stays in
-  // front of the colorbar, and its width is measured from the bar.
-  // ------------------------------------------------------------------
-  function drawColorbarMarker() {
-    const colorbar = gd.querySelector(".colorbar");
-    if (!colorbar) return;
-    const main = colorbar.ownerSVGElement || gd.querySelector(".main-svg");
-    if (!main) return;
 
-    const old = gd.querySelector(".rsa-opt-marker");
-    if (old) old.remove();
-    if (meanOptimization === null || meanOptimization === undefined) return;
+def _tree_hover_meta(payload):
+    """Return the display metadata string for one RSA payload."""
+    if not isinstance(payload, dict):
+        return ""
+    details = []
+    try:
+        alpha = float(payload.get("a"))
+    except (TypeError, ValueError):
+        alpha = None
+    if alpha is not None and np.isfinite(alpha):
+        details.append(f"α = {alpha:.3f}")
+    try:
+        rounds = float(payload.get("r"))
+    except (TypeError, ValueError):
+        rounds = None
+    if rounds is not None and np.isfinite(rounds):
+        details.append(f"rounds = {int(round(rounds))}")
+    return " · ".join(details)
 
-    const background =
-      colorbar.querySelector("rect.cboutline") ||
-      colorbar.querySelector("rect.cbbg") ||
-      colorbar.querySelector("rect");
-    if (!background) return;
 
-    const rect = background.getBoundingClientRect();
-    const matrix = main.getScreenCTM();
-    if (!rect.width || !rect.height || !matrix) return;
+def _tree_hover_with_meta(payload):
+    """Ensure a payload carries its Python-generated metadata string."""
+    if not isinstance(payload, dict):
+        return payload
+    if "meta" in payload:
+        return payload
+    result = dict(payload)
+    result["meta"] = _tree_hover_meta(payload)
+    return result
 
-    const inverse = matrix.inverse();
-    const yPixel = rect.top + (1 - meanOptimization) * rect.height;
-    const start = main.createSVGPoint();
-    const end = main.createSVGPoint();
-    start.x = rect.left;
-    start.y = yPixel;
-    end.x = rect.left + rect.width;
-    end.y = yPixel;
-    const a = start.matrixTransform(inverse);
-    const b = end.matrixTransform(inverse);
 
-    const line = document.createElementNS(
-      "http://www.w3.org/2000/svg", "line"
-    );
-    line.setAttribute("class", "rsa-opt-marker");
-    line.setAttribute("x1", a.x);
-    line.setAttribute("x2", b.x);
-    line.setAttribute("y1", a.y);
-    line.setAttribute("y2", b.y);
-    line.setAttribute("stroke", "black");
-    line.setAttribute("stroke-width", "2.5");
-    line.setAttribute("stroke-linecap", "butt");
-    line.setAttribute("vector-effect", "non-scaling-stroke");
-    line.setAttribute("pointer-events", "none");
-    main.appendChild(line);
-  }
-
-  function scheduleColorbarMarker() {
-    window.requestAnimationFrame(drawColorbarMarker);
-  }
-
-  gd.on("plotly_afterplot", scheduleColorbarMarker);
-  window.addEventListener("resize", scheduleColorbarMarker);
-  scheduleColorbarMarker();
-})();
-"""
-    return script.replace("__MEAN__", mean_json)
+def _tree_hover_titles(titles, n, prefix):
+    """Return exactly ``n`` titles, filling missing entries in Python."""
+    result = [str(title) for title in (titles or [])][:n]
+    if len(result) < n:
+        base = str(prefix or "RSA")
+        result.extend(
+            f"{base} #{index + 1}"
+            for index in range(len(result), n)
+        )
+    return result
 
 
 def _tree_hover_script(
@@ -1754,19 +1522,73 @@ def _tree_hover_script(
     front_trees=None,
     front_trace_name="Pareto front",
     front_title_prefix="Front RSA",
+    actual_trees=None,
+    trees_titles=None,
+    trees_by_trace=None,
+    trees_titles_by_trace=None,
 ):
     """Return JavaScript that draws tree payloads in a hover panel."""
+    trees = [
+        _tree_hover_with_meta(payload)
+        for payload in (trees or [])
+    ]
+    actual_tree = _tree_hover_with_meta(actual_tree)
+    actual_trees = [
+        _tree_hover_with_meta(payload)
+        for payload in (actual_trees or [])
+    ]
+    front_trees = [
+        _tree_hover_with_meta(payload)
+        for payload in (front_trees or [])
+    ]
+    trees_by_trace = {
+        name: [
+            _tree_hover_with_meta(payload)
+            for payload in payloads
+        ]
+        for name, payloads in (trees_by_trace or {}).items()
+    }
+    trees_titles = _tree_hover_titles(
+        trees_titles, len(trees), trees_title_prefix
+    )
+    trees_titles_by_trace = {
+        name: _tree_hover_titles(
+            (trees_titles_by_trace or {}).get(name, []),
+            len(payloads),
+            name,
+        )
+        for name, payloads in trees_by_trace.items()
+    }
+    front_titles = _tree_hover_titles(
+        [], len(front_trees), front_title_prefix
+    )
+
     tree_json = json.dumps(trees, separators=(",", ":"))
     actual_tree_json = "null" if actual_tree is None else json.dumps(
         actual_tree, separators=(",", ":")
     )
-    front_trees_json = json.dumps(front_trees or [], separators=(",", ":"))
+    actual_trees_json = json.dumps(
+        actual_trees, separators=(",", ":")
+    )
+    front_trees_json = json.dumps(
+        front_trees, separators=(",", ":")
+    )
+    trees_titles_json = json.dumps(
+        trees_titles, separators=(",", ":")
+    )
+    trees_by_trace_json = json.dumps(
+        trees_by_trace, separators=(",", ":")
+    )
+    trees_titles_by_trace_json = json.dumps(
+        trees_titles_by_trace, separators=(",", ":")
+    )
+    front_titles_json = json.dumps(
+        front_titles, separators=(",", ":")
+    )
     trees_trace_json = json.dumps(trees_trace_name)
     actual_trace_json = json.dumps(actual_trace_name)
     front_trace_json = json.dumps(front_trace_name)
-    trees_title_json = json.dumps(trees_title_prefix)
     actual_title_json = json.dumps(actual_title)
-    front_title_json = json.dumps(front_title_prefix)
 
     script = r"""
 (function () {
@@ -1776,20 +1598,29 @@ def _tree_hover_script(
 
   const trees = __TREES__;
   const actualTree = __ACTUAL_TREE__;
+  const actualTrees = __ACTUAL_TREES__;
   const frontTrees = __FRONT_TREES__;
   const treesTraceName = __TREES_TRACE__;
   const actualTraceName = __ACTUAL_TRACE__;
   const frontTraceName = __FRONT_TRACE__;
-  const treesTitlePrefix = __TREES_TITLE__;
   const actualTitle = __ACTUAL_TITLE__;
-  const frontTitlePrefix = __FRONT_TITLE__;
+  const treeTitles = __TREE_TITLES__;
+  const treesByTrace = __TREES_BY_TRACE__;
+  const treeTitlesByTrace = __TREE_TITLES_BY_TRACE__;
+  const frontTitles = __FRONT_TITLES__;
 
   // ------------------------------------------------------------------
   // Left-side tree panel, shown alongside Plotly's normal hover box.
   // The drawing mirrors visualisation.draw_tree_simple: brown branches,
   // green base, red tips, inverted y axis and equal aspect.
   // ------------------------------------------------------------------
-  if (!trees.length && !frontTrees.length && !actualTree) return;
+  if (
+    !trees.length &&
+    !frontTrees.length &&
+    !actualTree &&
+    !actualTrees.length &&
+    !Object.keys(treesByTrace).length
+  ) return;
 
   const style = document.createElement("style");
   style.textContent = `
@@ -1965,14 +1796,7 @@ def _tree_hover_script(
     base.setAttribute("vector-effect", "non-scaling-stroke");
     svg.appendChild(base);
 
-    const details = [];
-    if (typeof payload.a === "number" && Number.isFinite(payload.a)) {
-      details.push(`α = ${payload.a.toFixed(3)}`);
-    }
-    if (typeof payload.r === "number" && Number.isFinite(payload.r)) {
-      details.push(`rounds = ${payload.r}`);
-    }
-    meta.textContent = details.join(" · ");
+    meta.textContent = payload.meta || "";
   }
 
   function positionTreePanel(event) {
@@ -2041,17 +1865,30 @@ def _tree_hover_script(
 
     let payload = null;
     let titleText = "";
-    if (point.data.name === treesTraceName) {
+    const hoveredTraceName = point.data.name;
+    const traceTrees = treesByTrace[hoveredTraceName];
+    if (traceTrees) {
+      const index = point.pointNumber;
+      payload = traceTrees[index];
+      const titles = treeTitlesByTrace[hoveredTraceName] || [];
+      titleText = titles[index] || "";
+    } else if (hoveredTraceName === treesTraceName) {
       const index = point.pointNumber;
       payload = trees[index];
-      titleText = `${treesTitlePrefix} #${index + 1}`;
-    } else if (point.data.name === frontTraceName) {
+      titleText = treeTitles[index] || "";
+    } else if (hoveredTraceName === frontTraceName) {
       const index = point.pointNumber;
       payload = frontTrees[index];
-      titleText = `${frontTitlePrefix} #${index + 1}`;
-    } else if (point.data.name === actualTraceName) {
-      payload = actualTree;
-      titleText = actualTitle;
+      titleText = frontTitles[index] || "";
+    } else if (hoveredTraceName === actualTraceName) {
+      if (actualTrees.length) {
+        const index = point.pointNumber;
+        payload = actualTrees[index];
+        titleText = actualTitle;
+      } else {
+        payload = actualTree;
+        titleText = actualTitle;
+      }
     }
 
     if (!payload) {
@@ -2068,35 +1905,55 @@ def _tree_hover_script(
   });
 
   gd.on("plotly_unhover", hideTreePanel);
+
+  // Keep tree payloads aligned with Plotly point indices when a plot removes
+  // a point. The radial alpha/epsilon figure uses this on right-click.
+  gd.__rsaHoverRemovePoint = function (traceName, index) {
+    let collection = null;
+    if (traceName === treesTraceName) {
+      collection = trees;
+    } else if (traceName === frontTraceName) {
+      collection = frontTrees;
+    } else if (traceName === actualTraceName && actualTrees.length) {
+      collection = actualTrees;
+    }
+    if (!collection || index < 0 || index >= collection.length) {
+      return false;
+    }
+    collection.splice(index, 1);
+    hideTreePanel();
+    return true;
+  };
 })();
 """
     return (
         script.replace("__TREES__", tree_json)
         .replace("__ACTUAL_TREE__", actual_tree_json)
+        .replace("__ACTUAL_TREES__", actual_trees_json)
         .replace("__FRONT_TREES__", front_trees_json)
         .replace("__TREES_TRACE__", trees_trace_json)
         .replace("__ACTUAL_TRACE__", actual_trace_json)
         .replace("__FRONT_TRACE__", front_trace_json)
-        .replace("__TREES_TITLE__", trees_title_json)
         .replace("__ACTUAL_TITLE__", actual_title_json)
-        .replace("__FRONT_TITLE__", front_title_json)
+        .replace("__TREE_TITLES__", trees_titles_json)
+        .replace("__TREES_BY_TRACE__", trees_by_trace_json)
+        .replace(
+            "__TREE_TITLES_BY_TRACE__",
+            trees_titles_by_trace_json,
+        )
+        .replace("__FRONT_TITLES__", front_titles_json)
     )
 
 
-def _sampling_post_script(trees, actual_tree, mean_norm):
-    """Return the JavaScript that adds the colorbar marker and tree hover panel."""
-    return "\n".join(
-        [
-            _colorbar_marker_script(mean_norm),
-            _tree_hover_script(
-                trees,
-                actual_tree,
-                trees_trace_name="Samples",
-                actual_trace_name="Actual (straightened)",
-                trees_title_prefix="Sampled RSA",
-                actual_title="Actual (straightened) RSA",
-            ),
-        ]
+def _sampling_post_script(trees, actual_tree):
+    """Return the JavaScript for the RSA hover panel."""
+    return _tree_hover_script(
+        trees,
+        actual_tree,
+        trees_trace_name="Samples",
+        actual_trace_name="Actual (straightened)",
+        trees_title_prefix="Sampled RSA",
+        actual_title="Actual (straightened) RSA",
     )
 
 
@@ -2109,6 +1966,7 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=0.5,
     version, optionally scaled to the user's unit.
     """
     import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
 
     scale = float(scale_factor)
     front = result["front"]
@@ -2120,6 +1978,7 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=0.5,
     if len(trees) != len(all_points):
         trees = []
     actual_tree = result.get("actual_tree")
+    colorscale = _optimization_colorscale()
 
     front_points = sorted(front.values(), key=lambda p: p[0])
     front_x = [p[0] * scale for p in front_points]
@@ -2136,15 +1995,20 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=0.5,
         else "Average travel distance"
     )
 
-    fig = go.Figure()
+    fig = make_subplots(
+        rows=1,
+        cols=2,
+        column_widths=[0.88, 0.12],
+        horizontal_spacing=0.02,
+    )
     fig.add_trace(go.Scatter(
         x=front_x, y=front_y, mode="lines", name="Pareto front",
         line=dict(color="black", width=2), hoverinfo="skip",
-    ))
+    ), row=1, col=1)
     fig.add_trace(go.Scatter(
         x=ellipse_x, y=ellipse_y, mode="lines", name="Target region",
         line=dict(color="red", width=2, dash="dash"), hoverinfo="skip",
-    ))
+    ), row=1, col=1)
     fig.add_trace(go.Scatter(
         x=[actual[0] * scale], y=[actual[1] * scale], mode="markers",
         name="Actual (straightened)",
@@ -2157,7 +2021,7 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=0.5,
             f"Total length: {actual[0] * scale:.2f}<br>"
             f"Average travel distance: {actual[1] * scale:.2f}<extra></extra>"
         ),
-    ))
+    ), row=1, col=1)
 
     if all_points:
         xs = [p[0] * scale for p in all_points]
@@ -2176,27 +2040,21 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=0.5,
             marker=dict(
                 size=[6 + 14 * a for a in alphas],
                 color=norm_rounds,
-                colorscale=_optimization_colorscale(),
+                colorscale=colorscale,
                 cmin=0,
                 cmax=1,
-                colorbar=dict(
-                    title="Optimization level<br>(0 = fully random)",
-                    x=1.02,
-                    y=0.5,
-                    len=0.75,
-                    thickness=20,
-                    xpad=0,
-                ),
+                showscale=False,
                 opacity=0.7,
                 line=dict(width=0),
             ),
             text=hover,
             hoverinfo="text",
-        ))
+        ), row=1, col=1)
 
-    # The black marker and the left-side tree hover panel are added by the
-    # post-script below, after Plotly has laid out the colorbar in the DOM.
+    # Native Plotly absorption strip: the same colorscale as the samples,
+    # with a dark stripe at the mean optimization level.
     mean_norm = result.get("mean_rounds_normalized")
+    _add_absorption_strip(fig, mean_norm, colorscale)
 
     if result["n_inside"] > 0:
         stats_text = (
@@ -2213,7 +2071,8 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=0.5,
         stats_text = "No points inside region"
 
     fig.add_annotation(
-        x=0.99, y=0.01, xref="paper", yref="paper",
+        x=0.86, y=0.02, xref="paper", yref="paper",
+        xanchor="right", yanchor="bottom",
         text=stats_text, showarrow=False, align="right",
         bgcolor="rgba(255,255,255,0.9)", bordercolor="gray", borderwidth=1,
         font=dict(size=11),
@@ -2228,19 +2087,41 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=0.5,
 
     fig.update_layout(
         title=f"Sampling for rounds estimation (region_factor={region_factor})",
-        xaxis_title=x_label,
-        yaxis_title=y_label,
         template="plotly_white",
         hovermode="closest",
         dragmode="zoom",
         legend=dict(
             x=0.01, y=0.88, bgcolor="rgba(255,255,255,0.8)"
         ),
-        margin=dict(l=70, r=30, t=60, b=60),
+        margin=dict(l=70, r=105, t=60, b=60),
         autosize=True,
     )
-    fig.update_xaxes(showgrid=True, zeroline=False)
-    fig.update_yaxes(showgrid=True, zeroline=False)
+    fig.update_xaxes(
+        title_text=x_label,
+        showgrid=True,
+        zeroline=False,
+        row=1,
+        col=1,
+    )
+    fig.update_yaxes(
+        title_text=y_label,
+        showgrid=True,
+        zeroline=False,
+        row=1,
+        col=1,
+    )
+    fig.update_xaxes(visible=False, row=1, col=2)
+    fig.update_yaxes(
+        title_text="Optimization level<br>(0 = fully random)",
+        range=[0, 1],
+        tickvals=[0, 0.2, 0.4, 0.6, 0.8, 1.0],
+        tickformat=".2f",
+        side="right",
+        showgrid=False,
+        zeroline=False,
+        row=1,
+        col=2,
+    )
 
     destination = Path(dest)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -2249,7 +2130,7 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=0.5,
         include_plotlyjs="directory",
         full_html=True,
         config={"responsive": True, "displaylogo": False, "scrollZoom": True},
-        post_script=_sampling_post_script(trees, actual_tree, mean_norm),
+        post_script=_sampling_post_script(trees, actual_tree),
         div_id="ariadne-sampling-plot",
     )
 
@@ -2258,7 +2139,8 @@ def estimate_rounds_for_region(G, n_samples=5000, region_factor=0.5,
                                 confidence=0.95, plot=True, verbose=True,
                                 show=True, save_path=None, front=None,
                                 actual=None, scale_factor=1.0,
-                                progress_callback=None, collect_trees=False):
+                                progress_callback=None, collect_trees=False,
+                                min_length=None, multiple_base_connections=False):
     """
     Sample semi-random RSAs and estimate the number of optimization rounds
     needed to reach an elliptical region around the actual (straightened) tree.
@@ -2296,6 +2178,8 @@ def estimate_rounds_for_region(G, n_samples=5000, region_factor=0.5,
         collect_trees: Store a compact geometry payload for every sampled tree
             in ``result['trees']`` and the straightened tree in
             ``result['actual_tree']``. Used by the interactive HTML hover panel.
+        multiple_base_connections: If True, sample the variant for
+            multiple connections to the root base.
 
     Returns:
         dict with weighted stats for rounds and alpha, plus raw data.
@@ -2312,7 +2196,9 @@ def estimate_rounds_for_region(G, n_samples=5000, region_factor=0.5,
     if front is None or actual is None:
         if verbose:
             print("Computing Pareto front...")
-        front, actual = pareto_front(H)
+        front, actual = pareto_front_excess_best(
+            H, min_length=min_length, multiple_base_connections=multiple_base_connections
+        )
 
     from ariadne_roots.quantify import distance_from_front
     _, scaling_distance = distance_from_front(front, actual)
@@ -2363,7 +2249,11 @@ def estimate_rounds_for_region(G, n_samples=5000, region_factor=0.5,
         rounds = np.random.randint(0, max_rounds + 1)
 
         tree = pareto_steiner_fast_analytical_preserve_tips_semi_random(
-            H, alpha=alpha, optimization_rounds=rounds
+            H,
+            alpha=alpha,
+            optimization_rounds=rounds,
+            min_length=min_length,
+            multiple_base_connections=multiple_base_connections,
         )
 
         if tree is not None:

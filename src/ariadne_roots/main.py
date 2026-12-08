@@ -16,8 +16,10 @@ import csv
 import copy
 import gc
 import networkx as nx
+import numpy as np
 import json
 import logging
+import re
 import threading
 import time
 
@@ -28,7 +30,21 @@ from PIL import Image, ImageTk, ImageSequence
 from datetime import datetime
 from networkx.readwrite import json_graph
 
-from ariadne_roots import quantify, config, scaling
+from ariadne_roots import quantify, config, scaling, pareto_functions as pf
+from ariadne_roots.analyze import analyze, split_analysis_results
+
+UNIT_TO_CM = {
+    "m": 100.0,
+    "cm": 1.0,
+    "mm": 0.1,
+    "um": 1e-4,
+    "µm": 1e-4,
+    "μm": 1e-4,
+    "nm": 1e-7,
+    "in": 2.54,
+    "inch": 2.54,
+    "ft": 30.48,
+}
 
 
 # Set up logging
@@ -84,6 +100,18 @@ class TracerUI(tk.Frame):
         self.base = base
         self.base.geometry("1750x1600")
         self.base.title("Ariadne: Trace")
+
+        # The tracer requires the physical scale before any image is loaded.
+        self.distance_pixels = None
+        self.distance_real = None
+        self.length_unit = None
+        self.length_scale_factor = 1.0
+        if not self.ask_trace_scale():
+            self.base.title("Ariadne")
+            self.destroy()
+            StartupUI(self.base)
+            return
+
         # Initialize scale factor and the flag for first image import
         self.scale_factor = 1
         self.first_image_imported = False  # Flag to check first image import
@@ -214,6 +242,71 @@ class TracerUI(tk.Frame):
 
         self.frame.grid_rowconfigure(1, weight=1)
         self.frame.grid_columnconfigure(1, weight=1)
+
+    def ask_trace_scale(self):
+        """Require the physical scale before tracing starts."""
+        scale_win = tk.Toplevel(self.base)
+        scale_win.title("Set Scale")
+        scale_win.geometry("380x260")
+        scale_win.grab_set()
+        result = {"ok": False}
+
+        tk.Label(scale_win, text="Distance in pixels:").pack(pady=5)
+        pixels_entry = tk.Entry(scale_win)
+        pixels_entry.pack(pady=5)
+
+        tk.Label(scale_win, text="Distance in real units:").pack(pady=5)
+        real_entry = tk.Entry(scale_win)
+        real_entry.pack(pady=5)
+
+        tk.Label(scale_win, text="Unit of length (e.g., mm, cm):").pack(pady=5)
+        unit_entry = tk.Entry(scale_win)
+        unit_entry.pack(pady=5)
+
+        def submit():
+            try:
+                pixels = float(pixels_entry.get())
+                real = float(real_entry.get())
+                unit = unit_entry.get().strip()
+                if pixels <= 0 or real <= 0 or not unit:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror(
+                    "Invalid scale",
+                    "Enter positive distances and a non-empty unit.",
+                    parent=scale_win,
+                )
+                return
+            result.update(
+                ok=True,
+                pixels=pixels,
+                real=real,
+                unit=unit,
+            )
+            scale_win.destroy()
+
+        def cancel():
+            scale_win.destroy()
+
+        button_frame = tk.Frame(scale_win)
+        button_frame.pack(pady=10)
+        tk.Button(button_frame, text="OK", width=10, command=submit).pack(
+            side=tk.LEFT, padx=5
+        )
+        tk.Button(button_frame, text="Cancel", width=10, command=cancel).pack(
+            side=tk.LEFT, padx=5
+        )
+
+        self.base.wait_window(scale_win)
+        if not result["ok"]:
+            return False
+        self.distance_pixels = result["pixels"]
+        self.distance_real = result["real"]
+        self.length_unit = result["unit"]
+        self.length_scale_factor = self.distance_real / self.distance_pixels
+        config.length_scale_factor = self.length_scale_factor
+        config.length_scale_unit = self.length_unit
+        return True
 
     def ask_zoom_factor(self):
         """Prompt user to select a zoom factor after importing the first image."""
@@ -809,6 +902,21 @@ class TracerUI(tk.Frame):
 
         s = json_graph.adjacency_data(DG)
 
+        scale_metadata = {
+            "distance_pixels": float(self.distance_pixels),
+            "distance_real": float(self.distance_real),
+            "length_unit": self.length_unit,
+        }
+        s.update(scale_metadata)
+        s.setdefault("graph", [])
+        s["graph"].extend(
+            [
+                ("distance_pixels", scale_metadata["distance_pixels"]),
+                ("distance_real", scale_metadata["distance_real"]),
+                ("length_unit", scale_metadata["length_unit"]),
+            ]
+        )
+
         with open(output_path, mode="w") as h:
             json.dump(s, h)
             print(f"wrote to output {output_name}")
@@ -1005,54 +1113,1222 @@ class Tree:
 
 
 class AnalyzerUI(tk.Frame):
-    """Analysis mode interface."""
+    """Analysis mode interface with batch loading."""
 
     def __init__(self, base):
         super().__init__(base)
         self.base = base
-        self.base.geometry("650x200")
+        self.base.geometry("980x650")
         self.base.title("Ariadne: Analyze")
 
-        # Initialize scale factors with defaults first
+        # Scale is read from each JSON when available.  The fallback dialog is
+        # only used for older files that do not carry scale metadata.
         self.length_scale_factor = 1.0
         self.length_scale_unit = "px"
 
-        # Region-classification defaults (estimate_rounds_for_region)
         self.n_samples = 5000
         self.region_factor = 0.5
         self.run_classification = True
+        self.enable_3d_analysis = False
 
-        # master frame
+        self.batches = []
+        self.batch_counter = 0
+        self.last_scale_values = None
+        self._batch_scale_cache = {}
+
         self.frame = tk.Frame(self.base)
         self.frame.pack(side="top", fill="both", expand=True)
 
-        # left-hand menu (fixed width to prevent layout shifts during analysis)
-        self.left_frame = tk.Frame(self.frame, width=150)
+        self.left_frame = tk.Frame(self.frame, width=760)
         self.left_frame.pack(side="left", fill="y")
-        self.left_frame.pack_propagate(False)  # Maintain fixed width
+        self.left_frame.pack_propagate(False)
 
-        self.load_button = tk.Button(
-            self.left_frame, text="Load file(s)", command=self.import_file
+        self.batch_rows_frame = tk.Frame(self.left_frame)
+        self.batch_rows_frame.pack(side="top", fill="x", padx=10, pady=(12, 4))
+
+        self.add_batch_button = tk.Button(
+            self.left_frame, text="+", width=3, command=self.add_batch_row
         )
-        self.load_button.pack(side="top", pady=20, padx=10)
+        self.add_batch_button.pack(side="top", anchor="w", padx=10, pady=(0, 8))
 
-        self.settings_button = tk.Button(
-            self.left_frame, text="Analysis settings", command=self.ask_scale
+        self.options_frame = tk.LabelFrame(
+            self.left_frame, text="Analysis options", padx=8, pady=6
         )
-        self.settings_button.pack(side="top", pady=5, padx=10)
+        self.options_frame.pack(side="top", fill="x", padx=10, pady=4)
 
-        # right-hand output
+        self.enable_3d_var = tk.BooleanVar(value=False)
+        self.run_classification_var = tk.BooleanVar(value=True)
+        self.run_clustering_var = tk.BooleanVar(value=True)
+        self.region_factor_var = tk.StringVar(
+            value=f"{self.region_factor:g}"
+        )
+        self.n_samples_var = tk.StringVar(value=str(self.n_samples))
+        tk.Checkbutton(
+            self.options_frame,
+            text="-> Add path tortuosity to Pareto (3D, slower)",
+            variable=self.enable_3d_var,
+            command=self._sync_options,
+        ).pack(anchor="w")
+
+        classification_row = tk.Frame(self.options_frame)
+        classification_row.pack(anchor="w", fill="x")
+        tk.Checkbutton(
+            classification_row,
+            text="-> Run region classification",
+            variable=self.run_classification_var,
+            command=self._sync_options,
+        ).pack(side="left")
+        tk.Label(classification_row, text="radius").pack(
+            side="left", padx=(10, 2)
+        )
+        self.region_factor_entry = tk.Entry(
+            classification_row,
+            textvariable=self.region_factor_var,
+            width=6,
+        )
+        self.region_factor_entry.pack(side="left")
+        tk.Label(classification_row, text="samples").pack(
+            side="left", padx=(10, 2)
+        )
+        self.n_samples_entry = tk.Entry(
+            classification_row,
+            textvariable=self.n_samples_var,
+            width=8,
+        )
+        self.n_samples_entry.pack(side="left")
+        tk.Label(
+            self.options_frame,
+            text=(
+                "radius = proportion of scaling distance to front; "
+                "samples = number of semi-random trees"
+            ),
+            fg="#555555",
+            anchor="w",
+            justify="left",
+            wraplength=700,
+        ).pack(anchor="w", padx=(18, 0))
+
+        self.clustering_check = tk.Checkbutton(
+            self.options_frame,
+            text="-> Run clustering analysis (single batch only)",
+            variable=self.run_clustering_var,
+            command=self._sync_options,
+        )
+        self.clustering_check.pack(anchor="w")
+        self.analysis_mode_label = tk.Label(
+            self.options_frame,
+            text="",
+            fg="#555555",
+            justify="left",
+            anchor="w",
+            wraplength=700,
+        )
+        self.analysis_mode_label.pack(anchor="w", pady=(3, 0))
+
+        self.run_button = tk.Button(
+            self.left_frame,
+            text="Run analysis",
+            command=self.run_analysis,
+        )
+        self.run_button.pack(side="top", anchor="w", padx=10, pady=(10, 4))
+
         self.right_frame = tk.Frame(self.frame)
-        self.right_frame.pack(side="right", fill="both", expand=True, padx=10, pady=10)
+        self.right_frame.pack(
+            side="right", fill="both", expand=True, padx=10, pady=10
+        )
 
-        self.output_info = "Current files:"
+        self.output_info = "Loaded batches:"
         self.output = tk.Label(
-            self.right_frame, text=self.output_info, anchor="nw", justify="left"
+            self.right_frame,
+            text=self.output_info,
+            anchor="nw",
+            justify="left",
         )
         self.output.pack(side="top", fill="both", expand=True)
 
-        # Ask user for scale info at startup
-        self.ask_scale(initial=True)
+        self.add_batch_row()
+        self._refresh_batch_output()
+
+    def _sync_options(self):
+        self.enable_3d_analysis = self.enable_3d_var.get()
+        self.run_classification = self.run_classification_var.get()
+        self.run_clustering = self.run_clustering_var.get()
+        config.enable_3d_analysis = self.enable_3d_analysis
+        state = "normal" if self.run_classification else "disabled"
+        if hasattr(self, "region_factor_entry"):
+            self.region_factor_entry.config(state=state)
+            self.n_samples_entry.config(state=state)
+        self._refresh_analysis_mode()
+
+    def _read_region_settings(self):
+        """Validate the region-classification parameters from the UI."""
+        if not self.run_classification_var.get():
+            return True
+        try:
+            region_factor = float(self.region_factor_var.get())
+            n_samples = int(self.n_samples_var.get())
+        except ValueError:
+            messagebox.showerror(
+                "Invalid classification settings",
+                "Enter numeric values for the radius and the number of "
+                "semi-random samples.",
+            )
+            return False
+        if (
+            not np.isfinite(region_factor)
+            or region_factor <= 0
+            or region_factor > 1
+        ):
+            messagebox.showerror(
+                "Invalid radius",
+                "The radius must be a proportion between 0 and 1.",
+            )
+            return False
+        if n_samples <= 0:
+            messagebox.showerror(
+                "Invalid sample count",
+                "The number of semi-random samples must be a positive "
+                "integer.",
+            )
+            return False
+        self.region_factor = region_factor
+        self.n_samples = n_samples
+        return True
+
+    def _refresh_analysis_mode(self):
+        loaded = [batch for batch in self.batches if batch["paths"]]
+        if len(loaded) <= 1:
+            self.clustering_check.config(state="normal")
+            if len(loaded) == 0:
+                text = (
+                    "Load one batch for optional clustering, or multiple "
+                    "batches for automatic PERMANOVA/PERMDISP."
+                )
+            elif self.run_clustering_var.get():
+                text = "Single batch: clustering analysis enabled."
+            else:
+                text = "Single batch: clustering analysis disabled."
+        else:
+            self.clustering_check.config(state="disabled")
+            text = (
+                "Multiple batches: PERMANOVA/PERMDISP will run "
+                "automatically."
+            )
+        self.analysis_mode_label.config(text=text)
+
+    def add_batch_row(self):
+        row_data = {
+            "paths": [],
+            "name_var": tk.StringVar(),
+            "min_var": tk.StringVar(),
+            "status_var": tk.StringVar(value="No files loaded"),
+            "min_length": None,
+            "multiple_base_connections_var": tk.BooleanVar(value=False),
+            "multiple_base_connections_detected": False,
+            "scale_values": None,
+            "file_scales": {},
+            "preanalysis_min_length": None,
+            "scale_cache_key": f"batch_row_{self.batch_counter}",
+        }
+        row = tk.Frame(self.batch_rows_frame)
+        row.pack(side="top", fill="x", pady=3)
+
+        load_button = tk.Button(
+            row,
+            text="Load batch",
+            command=lambda data=row_data: self.load_batch(data),
+        )
+        load_button.pack(side="left")
+
+        tk.Label(row, text="Batch name").pack(side="left", padx=(8, 2))
+        tk.Entry(
+            row, textvariable=row_data["name_var"], width=16
+        ).pack(side="left")
+
+        tk.Label(row, text="Minimal Length (cm)").pack(
+            side="left", padx=(8, 2)
+        )
+        tk.Entry(
+            row, textvariable=row_data["min_var"], width=8
+        ).pack(side="left")
+
+        multiple_base_connections_check = tk.Checkbutton(
+            row,
+            text="Multiple connections to root base",
+            variable=row_data["multiple_base_connections_var"],
+            command=self._refresh_batch_output,
+        )
+        multiple_base_connections_check.pack(side="left", padx=(8, 2))
+
+        tk.Label(
+            row,
+            textvariable=row_data["status_var"],
+            anchor="w",
+        ).pack(side="left", padx=8, fill="x", expand=True)
+
+        row_data["row"] = row
+        row_data["button"] = load_button
+        row_data["multiple_base_connections_check"] = multiple_base_connections_check
+        self.batches.append(row_data)
+        self.batch_counter += 1
+
+        row_data["name_var"].trace_add(
+            "write", lambda *_: self._refresh_batch_output()
+        )
+        row_data["min_var"].trace_add(
+            "write", lambda *_: self._refresh_batch_output()
+        )
+        row_data["multiple_base_connections_var"].trace_add(
+            "write", lambda *_: self._refresh_batch_output()
+        )
+        return row_data
+
+    def load_batch(self, row_data):
+        name = row_data["name_var"].get().strip()
+        if name and any(
+            other is not row_data
+            and other["name_var"].get().strip() == name
+            for other in self.batches
+        ):
+            messagebox.showerror(
+                "Duplicate batch", f"Batch '{name}' already exists."
+            )
+            return
+
+        paths = filedialog.askopenfilenames(
+            parent=self.base,
+            initialdir="./",
+            title=(
+                "Select JSON files for batch "
+                f"'{name or '(unnamed)'}':"
+            ),
+        )
+        if not paths:
+            return
+
+        paths = self._filter_batch_paths(paths)
+        if not paths:
+            messagebox.showinfo(
+                "No JSON files",
+                "The selection contained only macOS metadata files. "
+                "Please select the RSA JSON files.",
+                parent=self.base,
+            )
+            return
+
+        previous_status = row_data["status_var"].get()
+        self.base.config(cursor="watch")
+        try:
+            ok = self._preanalyze_batch(
+                row_data, paths, self._row_label(row_data)
+            )
+        finally:
+            self.base.config(cursor="")
+
+        if not ok:
+            row_data["status_var"].set(previous_status)
+            return
+
+        row_data["paths"] = list(paths)
+        self._refresh_batch_output()
+
+    def _refresh_batch_output(self):
+        lines = ["Loaded batches:"]
+        for index, batch in enumerate(self.batches, 1):
+            name = batch["name_var"].get().strip() or "(unnamed)"
+            count = len(batch["paths"])
+            minimum_text = batch["min_var"].get().strip()
+            if not minimum_text:
+                minimum = batch["min_length"]
+                minimum_text = (
+                    f"{minimum:g}" if minimum is not None else "—"
+                )
+            multiple_base_connections_text = (
+                " · multiple connections to root base"
+                if batch["multiple_base_connections_var"].get()
+                else ""
+            )
+            lines.append(
+                f"{index}. {name} — {count} file(s) — "
+                f"minimal length {minimum_text} cm{multiple_base_connections_text}"
+            )
+        self.output_info = "\n".join(lines)
+        self.output.config(text=self.output_info)
+        self._refresh_analysis_mode()
+
+    def _scale_metadata(self, data):
+        candidates = [data]
+        graph_attrs = data.get("graph")
+        if isinstance(graph_attrs, list):
+            combined = {}
+            for item in graph_attrs:
+                if isinstance(item, dict):
+                    combined.update(item)
+                elif (
+                    isinstance(item, (list, tuple))
+                    and len(item) == 2
+                ):
+                    combined[str(item[0])] = item[1]
+            if combined:
+                candidates.append(combined)
+        for source in candidates:
+            pixels = source.get("distance_pixels")
+            real = source.get("distance_real")
+            unit = source.get("length_unit")
+            if pixels is None or real is None or unit is None:
+                continue
+            try:
+                pixels = float(pixels)
+                real = float(real)
+            except (TypeError, ValueError):
+                continue
+            unit = str(unit).strip()
+            if (
+                pixels > 0
+                and real > 0
+                and unit
+                and unit.lower() in UNIT_TO_CM
+            ):
+                return pixels, real, unit
+        return None
+
+    def _set_scale_values(self, pixels, real, unit):
+        self.distance_pixels = float(pixels)
+        self.distance_real = float(real)
+        self.length_unit = str(unit).strip()
+        self.length_scale_factor = self.distance_real / self.distance_pixels
+        self.length_scale_unit = self.length_unit
+        self.last_scale_values = (
+            self.distance_pixels,
+            self.distance_real,
+            self.length_unit,
+        )
+        config.length_scale_factor = self.length_scale_factor
+        config.length_scale_unit = self.length_scale_unit
+
+    def apply_scale_from_data(self, data):
+        metadata = self._scale_metadata(data)
+        if metadata is None:
+            return False
+        self._set_scale_values(*metadata)
+        return True
+
+    def min_length_in_pixels(self, min_length_cm):
+        """Convert a batch minimum length in cm to graph pixels."""
+        if min_length_cm is None:
+            return None
+        unit = getattr(self, "length_unit", "").strip().lower()
+        if unit not in UNIT_TO_CM:
+            raise ValueError(
+                f"Cannot convert cm to pixels: unsupported unit '{unit}'."
+            )
+        pixels = float(getattr(self, "distance_pixels", 0.0))
+        real = float(getattr(self, "distance_real", 0.0))
+        if pixels <= 0 or real <= 0:
+            raise ValueError("Invalid JSON scale metadata.")
+        real_cm = real * UNIT_TO_CM[unit]
+        if real_cm <= 0:
+            raise ValueError("Invalid real-unit scale.")
+        return float(min_length_cm) / real_cm * pixels
+
+    def _pixels_to_cm(self, length_px, scale):
+        """Convert a graph length in pixels to cm using a scale tuple."""
+        pixels, real, unit = scale
+        unit_key = str(unit).strip().lower()
+        if unit_key not in UNIT_TO_CM:
+            raise ValueError(f"Unsupported length unit '{unit}'.")
+        pixels = float(pixels)
+        real = float(real)
+        if pixels <= 0 or real <= 0:
+            raise ValueError("Invalid JSON scale metadata.")
+        return float(length_px) * real * UNIT_TO_CM[unit_key] / pixels
+
+    def _row_label(self, row_data):
+        """Return a human-readable label for a batch row."""
+        index = self.batches.index(row_data) + 1
+        name = row_data["name_var"].get().strip()
+        return name or f"batch {index}"
+
+    def _filter_batch_paths(self, paths):
+        """Drop macOS metadata files that are not Ariadne JSONs."""
+        return [
+            path
+            for path in paths
+            if not Path(path).name.startswith(".__")
+            and "__MACOSX" not in Path(path).parts
+        ]
+
+    def _preanalyze_batch(self, row_data, paths, batch_label):
+        """Read a batch once, fill its minimal length, and detect multiple connections to the root base.
+
+        The scale is demanded here, before the batch is accepted, so the
+        minimal-lateral length can be reported in cm.  Every file is kept in
+        ``row_data["file_scales"]`` for the later analysis pass.
+        """
+        file_scales = {}
+        fallback_scale = None
+        min_length_cm = float("inf")
+        multiple_base_connections_hits = 0
+        valid_files = 0
+
+        for index, json_file in enumerate(paths, 1):
+            graph_name = Path(json_file).name
+            row_data["status_var"].set(
+                f"Pre-analyzing {index}/{len(paths)}..."
+            )
+            self.base.update_idletasks()
+
+            try:
+                with open(json_file, mode="r", encoding="utf-8") as handle:
+                    data = json.load(handle)
+            except Exception as error:
+                messagebox.showerror(
+                    "Invalid JSON",
+                    f"Could not read {graph_name}:\n{error}",
+                    parent=self.base,
+                )
+                return False
+
+            if (
+                not isinstance(data, dict)
+                or "nodes" not in data
+                or "adjacency" not in data
+            ):
+                messagebox.showerror(
+                    "Invalid File Format",
+                    f"{graph_name} is not an Ariadne tracer JSON file.",
+                    parent=self.base,
+                )
+                return False
+
+            try:
+                graph = json_graph.adjacency_graph(data)
+                if graph.is_directed():
+                    graph = graph.to_undirected()
+                if 0 not in graph:
+                    raise ValueError("root base node 0 is missing")
+                min_lateral_px = pf.get_min_lateral_length(
+                    graph, factor=1.0
+                )
+            except Exception as error:
+                messagebox.showerror(
+                    "Pre-analysis failed",
+                    f"Could not measure {graph_name}:\n{error}",
+                    parent=self.base,
+                )
+                return False
+
+            if (
+                not np.isfinite(min_lateral_px)
+                or min_lateral_px <= 0
+            ):
+                messagebox.showerror(
+                    "Pre-analysis failed",
+                    f"No valid lateral-root length found in {graph_name}.",
+                    parent=self.base,
+                )
+                return False
+
+            scale = self._scale_metadata(data)
+            if scale is None:
+                scale = file_scales.get(json_file) or fallback_scale
+            if scale is None:
+                answer = self.ask_missing_scale(
+                    graph_name,
+                    batch_name=batch_label,
+                    cache_key=row_data["scale_cache_key"],
+                )
+                if not answer:
+                    messagebox.showinfo(
+                        "Scale required",
+                        "Batch load cancelled because scaling data is "
+                        "required to measure the minimal lateral root.",
+                        parent=self.base,
+                    )
+                    return False
+                scale = (
+                    answer["pixels"],
+                    answer["real"],
+                    answer["unit"],
+                )
+                if answer.get("apply_to_batch"):
+                    fallback_scale = scale
+                    row_data["scale_values"] = scale
+            file_scales[json_file] = scale
+
+            try:
+                file_min_cm = self._pixels_to_cm(
+                    min_lateral_px, scale
+                )
+            except ValueError as error:
+                messagebox.showerror(
+                    "Invalid scale",
+                    f"{graph_name}: {error}",
+                    parent=self.base,
+                )
+                return False
+            if not np.isfinite(file_min_cm) or file_min_cm <= 0:
+                messagebox.showerror(
+                    "Pre-analysis failed",
+                    f"Invalid minimal lateral length for {graph_name}.",
+                    parent=self.base,
+                )
+                return False
+
+            min_length_cm = min(min_length_cm, file_min_cm)
+            valid_files += 1
+            if graph.degree(0) > 1:
+                multiple_base_connections_hits += 1
+
+        if valid_files == 0:
+            messagebox.showerror(
+                "Pre-analysis failed",
+                "No valid JSON files were loaded.",
+                parent=self.base,
+            )
+            return False
+
+        row_data["file_scales"] = file_scales
+        row_data["scale_values"] = fallback_scale
+        row_data["preanalysis_min_length"] = float(min_length_cm)
+        row_data["multiple_base_connections_detected"] = multiple_base_connections_hits > 0
+        row_data["min_length"] = float(min_length_cm)
+        row_data["min_var"].set(f"{min_length_cm:.6g}")
+        row_data["multiple_base_connections_var"].set(multiple_base_connections_hits > 0)
+
+        row_data["status_var"].set(f"{valid_files} file(s) ready")
+        return True
+
+    def ask_missing_scale(self, graph_name, batch_name=None, cache_key=None):
+        """Fallback scale dialog for old JSON files without metadata.
+
+        The fields are prefilled from the previous scale entry.  When
+        ``batch_name`` is provided, the user can apply one scale to every
+        remaining file in that batch.  ``cache_key`` identifies that batch
+        in the scale cache; it defaults to ``batch_name``.
+        """
+        scale_win = tk.Toplevel(self.base)
+        scale_win.title("Set Scale")
+        scale_win.geometry("410x330")
+        scale_win.grab_set()
+        result = {"ok": False}
+
+        tk.Label(
+            scale_win,
+            text=f"Scale missing in {graph_name}. Enter it once:",
+        ).pack(pady=(8, 3))
+        if batch_name:
+            tk.Label(
+                scale_win,
+                text=f"Batch: {batch_name}",
+                font=("TkDefaultFont", 9, "bold"),
+            ).pack(pady=(0, 4))
+
+        tk.Label(scale_win, text="Distance in pixels:").pack(pady=3)
+        pixels_entry = tk.Entry(scale_win)
+        pixels_entry.pack(pady=3)
+        tk.Label(scale_win, text="Distance in real units:").pack(pady=3)
+        real_entry = tk.Entry(scale_win)
+        real_entry.pack(pady=3)
+        tk.Label(scale_win, text="Unit of length (e.g. cm, mm):").pack(pady=3)
+        unit_entry = tk.Entry(scale_win)
+        unit_entry.pack(pady=3)
+
+        if self.last_scale_values is not None:
+            last_pixels, last_real, last_unit = self.last_scale_values
+            pixels_entry.insert(0, f"{last_pixels:g}")
+            real_entry.insert(0, f"{last_real:g}")
+            unit_entry.insert(0, last_unit)
+        else:
+            unit_entry.insert(0, "cm")
+
+        apply_to_batch_var = tk.BooleanVar(value=False)
+        if batch_name:
+            tk.Checkbutton(
+                scale_win,
+                text="Apply same scale to the rest of the batch",
+                variable=apply_to_batch_var,
+            ).pack(pady=(6, 2))
+
+        def submit():
+            try:
+                pixels = float(pixels_entry.get())
+                real = float(real_entry.get())
+                unit = unit_entry.get().strip()
+                if pixels <= 0 or real <= 0 or not unit:
+                    raise ValueError(
+                        "Enter positive distances and a non-empty unit."
+                    )
+                if unit.lower() not in UNIT_TO_CM:
+                    supported = ", ".join(
+                        sorted(
+                            {
+                                key
+                                for key in UNIT_TO_CM
+                                if key.isascii()
+                            }
+                        )
+                    )
+                    raise ValueError(
+                        f"Unsupported unit '{unit}'. Use one of: {supported}."
+                    )
+            except ValueError as error:
+                messagebox.showerror(
+                    "Invalid scale",
+                    str(error),
+                    parent=scale_win,
+                )
+                return
+            result.update(
+                ok=True,
+                pixels=pixels,
+                real=real,
+                unit=unit,
+                apply_to_batch=apply_to_batch_var.get(),
+            )
+            scale_win.destroy()
+
+        def cancel():
+            scale_win.destroy()
+
+        button_frame = tk.Frame(scale_win)
+        button_frame.pack(pady=8)
+        tk.Button(button_frame, text="OK", width=10, command=submit).pack(
+            side=tk.LEFT, padx=5
+        )
+        tk.Button(button_frame, text="Cancel", width=10, command=cancel).pack(
+            side=tk.LEFT, padx=5
+        )
+
+        self.base.wait_window(scale_win)
+        if not result["ok"]:
+            return False
+        self._set_scale_values(
+            result["pixels"], result["real"], result["unit"]
+        )
+        cache_key = cache_key or batch_name
+        if cache_key and result.get("apply_to_batch"):
+            self._batch_scale_cache[cache_key] = (
+                result["pixels"],
+                result["real"],
+                result["unit"],
+            )
+        return result
+
+    def _ensure_plotly_runtime(self):
+        """Write plotly.min.js next to the generated multivariate HTML."""
+        destination = self.output_path / "plotly.min.js"
+        if destination.exists():
+            return
+        from plotly.offline import get_plotlyjs
+
+        destination.write_text(get_plotlyjs(), encoding="utf-8")
+
+    def _run_clustering_analysis(self, points, batch_name, timestamp):
+        from ariadne_roots import quantify_cos
+
+        if len(points) < 3:
+            return (
+                "Clustering skipped: fewer than 3 valid common-objective "
+                "points."
+            )
+        features = [
+            [point["L_norm"], point["D_norm"]] for point in points
+        ]
+        result = quantify_cos.ward_cluster(
+            features,
+            n_clusters=None,
+            k_range=(2, min(8, len(points) - 1)),
+            standardize=False,
+        )
+        self._ensure_plotly_runtime()
+        safe_batch = re.sub(r"[^A-Za-z0-9._-]+", "_", batch_name)
+        destination = (
+            self.output_path / f"clustering_{safe_batch}_{timestamp}.html"
+        )
+        quantify_cos.write_clustering_html(
+            result,
+            destination,
+            tree_payloads=[point["payload"] for point in points],
+            tree_titles=[
+                f"{point['sample']} · {point['batch']}"
+                for point in points
+            ],
+            sample_labels=[point["sample"] for point in points],
+            group_labels=[point["batch"] for point in points],
+            x_label="L / L_best",
+            y_label="(D/N) / D_sat",
+            title=f"Clustering — {batch_name}",
+            subtitle=(
+                "Ward clustering in the raw excess-over-best objective "
+                "space. Click a cluster to toggle it; double-click to "
+                "isolate. RSA hover; hold left click for 3×."
+            ),
+        )
+        return f"Clustering output: {destination.name}"
+
+    def _run_permanova_analysis(self, points, timestamp):
+        from ariadne_roots import quantify_cos
+
+        groups = [point["batch"] for point in points]
+        if len(set(groups)) < 2:
+            return (
+                "PERMANOVA/PERMDISP skipped: fewer than two valid batches."
+            )
+        group_counts = {}
+        for group in groups:
+            group_counts[group] = group_counts.get(group, 0) + 1
+        if min(group_counts.values()) < 2:
+            return (
+                "PERMANOVA/PERMDISP skipped: each batch needs at least "
+                "two valid points."
+            )
+        features = [
+            [point["L_norm"], point["D_norm"]] for point in points
+        ]
+        sample_ids = [
+            f"{point['batch']} · {point['sample']}" for point in points
+        ]
+        result = quantify_cos.run_permanova_permdisp(
+            features,
+            groups,
+            ids=sample_ids,
+            metric="euclidean",
+            permutations=999,
+            seed=42,
+            alpha=0.05,
+            standardize=False,
+            pairwise=True,
+        )
+        self._ensure_plotly_runtime()
+        destination = self.output_path / f"permanova_{timestamp}.html"
+        quantify_cos.write_permanova_html(
+            result,
+            destination,
+            tree_payloads=[point["payload"] for point in points],
+            tree_titles=[
+                f"{point['sample']} · {point['batch']}"
+                for point in points
+            ],
+            sample_labels=sample_ids,
+            title="PERMANOVA / PERMDISP — batches in the common objective space",
+            subtitle=(
+                "Euclidean distances on L/L_best and (D/N)/D_sat; "
+                "no PCA/PCoA. Click a batch to toggle it; double-click "
+                "to isolate. RSA hover; hold left click for 3×."
+            ),
+        )
+        return f"PERMANOVA/PERMDISP output: {destination.name}"
+
+    def _run_multivariate_analysis(self, batches, points, timestamp):
+        if not points:
+            return (
+                "No valid common-objective points were available for "
+                "clustering or PERMANOVA/PERMDISP."
+            )
+        if len(batches) == 1:
+            if not self.run_clustering_var.get():
+                return "Single batch: clustering analysis skipped."
+            batch_name = (
+                batches[0].get("resolved_name")
+                or batches[0]["name_var"].get().strip()
+                or "Batch 1"
+            )
+            return self._run_clustering_analysis(
+                points, batch_name, timestamp
+            )
+        return self._run_permanova_analysis(points, timestamp)
+
+    def run_analysis(self):
+        """Analyze every loaded batch with excess-over-best fronts."""
+        batches = [batch for batch in self.batches if batch["paths"]]
+        if not batches:
+            messagebox.showerror(
+                "No batches", "Load at least one batch before running analysis."
+            )
+            return
+
+        if len(batches) > 1 and any(
+            not batch["name_var"].get().strip() for batch in batches
+        ):
+            messagebox.showerror(
+                "Batch name required", "Enter a batch name first."
+            )
+            return
+
+        resolved_batches = []
+        seen_names = set()
+        for index, batch in enumerate(batches, 1):
+            name = batch["name_var"].get().strip() or f"Batch {index}"
+            if name in seen_names:
+                messagebox.showerror(
+                    "Duplicate batch",
+                    f"Batch '{name}' already exists.",
+                )
+                return
+            seen_names.add(name)
+
+            min_text = batch["min_var"].get().strip()
+            min_length = None
+            if min_text:
+                try:
+                    min_length = float(min_text)
+                except ValueError:
+                    min_length = None
+            if min_length is None:
+                min_length = batch.get("preanalysis_min_length")
+            # Zero is deliberately allowed for exploratory fronts. It
+            # relaxes the nude-zone constraint but does not change the binary
+            # topology: the generator may only add zero-length edges and
+            # coincident nodes.
+            if (
+                min_length is None
+                or not np.isfinite(min_length)
+                or min_length < 0
+            ):
+                messagebox.showerror(
+                    "Minimal length required",
+                    f"Enter a non-negative minimal length for batch "
+                    f"'{name}'.",
+                )
+                return
+
+            batch["resolved_name"] = name
+            batch["resolved_min_length"] = float(min_length)
+            batch["min_length"] = float(min_length)
+            resolved_batches.append(batch)
+
+        self._sync_options()
+        if not self._read_region_settings():
+            return
+
+        if self.enable_3d_analysis and any(
+            batch["multiple_base_connections_var"].get() for batch in resolved_batches
+        ):
+            messagebox.showwarning(
+                "3D analysis skipped",
+                "The 3D path-tortuosity Pareto analysis does not support "
+                "multiple connections to the root base and will be "
+                "skipped for those batches.",
+            )
+
+        output_folder = filedialog.askdirectory(
+            parent=self.base,
+            initialdir="./",
+            title="Select output folder for analysis results:",
+            mustexist=True,
+        )
+        if not output_folder:
+            return
+        self.output_path = Path(output_folder)
+
+        self._batch_scale_cache = {}
+        self.run_button.config(state="disabled")
+        self.add_batch_button.config(state="disabled")
+
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        report_rsa_dest = self.output_path / f"report_rsa_{timestamp}.csv"
+        report_pareto_dest = self.output_path / f"report_pareto_{timestamp}.csv"
+        report_3d_dest = self.output_path / f"report_3d_{timestamp}.csv"
+
+        total_files = sum(len(batch["paths"]) for batch in batches)
+        file_index = 0
+        analysis_points = []
+        rsa_writer = None
+        pareto_writer = None
+        report_3d_writer = None
+        rsa_handle = open(report_rsa_dest, "w", encoding="utf-8", newline="")
+        pareto_handle = open(
+            report_pareto_dest, "w", encoding="utf-8", newline=""
+        )
+        report_3d_handle = None
+
+        try:
+            for batch in resolved_batches:
+                batch_name = batch["resolved_name"]
+                safe_batch = re.sub(r"[^A-Za-z0-9._-]+", "_", batch_name)
+                min_length_cm = batch["resolved_min_length"]
+                multiple_base_connections = bool(batch["multiple_base_connections_var"].get())
+                run_3d = self.enable_3d_analysis and not multiple_base_connections
+
+                for json_file in batch["paths"]:
+                    file_index += 1
+                    graph_name = Path(json_file).name
+                    graph_name_noext = Path(graph_name).stem
+                    prefix = f"{safe_batch}_{graph_name_noext}"
+                    pareto_path = self.output_path / f"{prefix}_pareto.png"
+                    pareto_3d_path = self.output_path / f"{prefix}_pareto_3d.png"
+                    sampling_path = self.output_path / f"{prefix}_sampling.html"
+
+                    self._start_file_progress(
+                        file_index, total_files, graph_name
+                    )
+
+                    with open(json_file, mode="r", encoding="utf-8") as handle:
+                        data = json.load(handle)
+
+                    if (
+                        not isinstance(data, dict)
+                        or "nodes" not in data
+                        or "adjacency" not in data
+                    ):
+                        messagebox.showerror(
+                            "Invalid File Format",
+                            f"{graph_name} is not an Ariadne tracer JSON file.",
+                        )
+                        continue
+
+                    if not self.apply_scale_from_data(data):
+                        cached_scale = (
+                            batch.get("file_scales", {}).get(json_file)
+                            or batch.get("scale_values")
+                            or self._batch_scale_cache.get(batch_name)
+                        )
+                        if cached_scale is not None:
+                            self._set_scale_values(*cached_scale)
+                        elif not self.ask_missing_scale(
+                            graph_name,
+                            batch_name=batch_name,
+                            cache_key=batch["scale_cache_key"],
+                        ):
+                            messagebox.showerror(
+                                "Scale required",
+                                f"Scale is missing in {graph_name}.",
+                            )
+                            continue
+
+                    try:
+                        min_length_pixels = self.min_length_in_pixels(
+                            min_length_cm
+                        )
+                    except ValueError as error:
+                        messagebox.showerror("Invalid scale", str(error))
+                        continue
+
+                    graph = json_graph.adjacency_graph(data)
+                    hover_trees = {}
+
+                    try:
+                        (
+                            results,
+                            front,
+                            randoms,
+                            results_3d,
+                            front_3d,
+                            randoms_3d,
+                        ) = self._run_in_background(
+                            analyze,
+                            graph,
+                            enable_3d=run_3d,
+                            n_random=500,
+                            tree_payloads=hover_trees,
+                            min_length=min_length_pixels,
+                            multiple_base_connections=multiple_base_connections,
+                            phase_label="Computing excess-best front...",
+                            indeterminate=True,
+                        )
+                    except Exception:
+                        logging.exception(
+                            "Analysis failed for %s", graph_name
+                        )
+                        messagebox.showerror(
+                            "Analysis failed",
+                            f"Could not analyze {graph_name}. See the log.",
+                        )
+                        continue
+
+                    if self.run_classification:
+                        try:
+                            sampling_results = self._run_in_background(
+                                quantify.classify_region,
+                                graph.to_undirected(),
+                                front,
+                                [
+                                    results["Total root length"],
+                                    results["Travel distance"],
+                                ],
+                                n_samples=self.n_samples,
+                                region_factor=self.region_factor,
+                                save_html_path=sampling_path,
+                                scale_factor=self.length_scale_factor,
+                                unit=self.length_scale_unit,
+                                min_length=min_length_pixels,
+                                multiple_base_connections=multiple_base_connections,
+                                verbose=False,
+                                phase_label="Generating semi-random trees...",
+                                indeterminate=False,
+                                uses_progress=True,
+                            )
+                        except Exception:
+                            logging.exception(
+                                "Region classification failed for %s",
+                                graph_name,
+                            )
+                            sampling_results = {
+                                field: None
+                                for field in quantify.REGION_CLASSIFICATION_FIELDS
+                            }
+                        results.update(sampling_results)
+
+                    rsa_results, pareto_results = (
+                        split_analysis_results(results)
+                    )
+                    rsa_results["filename"] = graph_name_noext
+                    pareto_results["filename"] = graph_name_noext
+
+                    scaled_rsa = scaling.apply_scaling_transformation(
+                        rsa_results, self.length_scale_factor
+                    )
+                    scaled_pareto = scaling.apply_scaling_transformation(
+                        pareto_results, self.length_scale_factor
+                    )
+                    batch_fields = {
+                        "batch": batch_name,
+                        "batch_min_length_cm": min_length_cm,
+                        "min_length_pixels": min_length_pixels,
+                    }
+                    scaled_rsa.update(batch_fields)
+                    scaled_pareto.update(batch_fields)
+
+                    # Common objective space: straightened length over the
+                    # Steiner front corner, and straightened average travel
+                    # over the Satellite front corner.
+                    try:
+                        length_actual = float(
+                            pareto_results[
+                                "Total root length (straightened)"
+                            ]
+                        )
+                        travel_actual = float(
+                            pareto_results[
+                                "Average travel distance (straightened)"
+                            ]
+                        )
+                        steiner_length = float(
+                            pareto_results["Steiner_length"]
+                        )
+                        satellite_distance = float(
+                            pareto_results["Satellite_distance"]
+                        )
+                        actual_payload = hover_trees.get("actual")
+                        if (
+                            actual_payload
+                            and np.isfinite(length_actual)
+                            and np.isfinite(travel_actual)
+                            and np.isfinite(steiner_length)
+                            and np.isfinite(satellite_distance)
+                            and steiner_length > 0
+                            and satellite_distance > 0
+                        ):
+                            analysis_points.append(
+                                {
+                                    "batch": batch_name,
+                                    "sample": graph_name_noext,
+                                    "L_norm": length_actual / steiner_length,
+                                    "D_norm": travel_actual / satellite_distance,
+                                    "payload": actual_payload,
+                                }
+                            )
+                    except (KeyError, TypeError, ValueError):
+                        logging.exception(
+                            "Could not collect objective-space point for %s",
+                            graph_name,
+                        )
+
+                    if rsa_writer is None:
+                        rsa_writer = csv.DictWriter(
+                            rsa_handle, fieldnames=list(scaled_rsa.keys())
+                        )
+                        rsa_writer.writeheader()
+                    rsa_writer.writerow(scaled_rsa)
+
+                    if pareto_writer is None:
+                        pareto_writer = csv.DictWriter(
+                            pareto_handle,
+                            fieldnames=list(scaled_pareto.keys()),
+                        )
+                        pareto_writer.writeheader()
+                    pareto_writer.writerow(scaled_pareto)
+
+                    if run_3d:
+                        scaled_3d = scaling.apply_scaling_transformation(
+                            results_3d, self.length_scale_factor
+                        )
+                        scaled_3d.update(batch_fields)
+                        if report_3d_handle is None:
+                            report_3d_handle = open(
+                                report_3d_dest,
+                                "w",
+                                encoding="utf-8",
+                                newline="",
+                            )
+                        if report_3d_writer is None:
+                            report_3d_writer = csv.DictWriter(
+                                report_3d_handle,
+                                fieldnames=list(scaled_3d.keys()),
+                            )
+                            report_3d_writer.writeheader()
+                        report_3d_writer.writerow(scaled_3d)
+
+                    config.length_scale_factor = self.length_scale_factor
+                    config.length_scale_unit = self.length_scale_unit
+                    quantify.plot_all(
+                        front,
+                        [
+                            results["Total root length"],
+                            results["Travel distance"],
+                        ],
+                        randoms,
+                        results["Total root length (random)"],
+                        results["Travel distance (random)"],
+                        pareto_path,
+                        hover_trees=hover_trees,
+                    )
+                    if run_3d:
+                        quantify.plot_all_3d(
+                            front_3d,
+                            [
+                                results_3d["Total root length"],
+                                results_3d["Travel distance"],
+                                results_3d["Path tortuosity"],
+                            ],
+                            randoms_3d,
+                            results_3d["Total root length (random)"],
+                            results_3d["Travel distance (random)"],
+                            results_3d["Path tortuosity (random)"],
+                            pareto_3d_path,
+                        )
+
+                    self._finish_file_progress()
+        finally:
+            rsa_handle.close()
+            pareto_handle.close()
+            if report_3d_handle is not None:
+                report_3d_handle.close()
+            self._close_loading_window()
+            self.run_button.config(state="normal")
+            self.add_batch_button.config(state="normal")
+
+        multivariate_note = ""
+        try:
+            multivariate_note = self._run_multivariate_analysis(
+                batches, analysis_points, timestamp
+            )
+        except Exception as error:
+            logging.exception("Multivariate analysis failed")
+            multivariate_note = f"Multivariate analysis failed: {error}"
+            messagebox.showerror(
+                "Multivariate analysis failed",
+                str(error),
+                parent=self.base,
+            )
+
+        messagebox.showinfo(
+            "Analysis Complete",
+            f"Processed {file_index} file(s) from {len(batches)} batch(es).\n\n"
+            f"{multivariate_note}\n\n"
+            f"Output folder: {self.output_path}",
+        )
 
     def ask_scale(self, initial=False):
         """Pop up window to set scale and analysis parameters.
@@ -1158,7 +2434,11 @@ class AnalyzerUI(tk.Frame):
 
                 if pixels <= 0 or real_dist <= 0 or unit == "":
                     raise ValueError("Invalid values provided.")
-                if n_samples <= 0 or region_factor <= 0:
+                if (
+                    n_samples <= 0
+                    or region_factor <= 0
+                    or region_factor > 1
+                ):
                     raise ValueError("Invalid sampling values provided.")
 
                 # Store scale factors as instance variables (for immediate use)
@@ -1177,6 +2457,21 @@ class AnalyzerUI(tk.Frame):
                 self.n_samples = n_samples
                 self.region_factor = region_factor
                 self.run_classification = run_classification_var.get()
+
+                # Keep the main Analyze window controls in sync with this
+                # settings dialog.
+                if hasattr(self, "n_samples_var"):
+                    self.n_samples_var.set(str(self.n_samples))
+                    self.region_factor_var.set(
+                        f"{self.region_factor:g}"
+                    )
+                    self.run_classification_var.set(
+                        self.run_classification
+                    )
+                    self.enable_3d_var.set(
+                        self.enable_3d_analysis
+                    )
+                    self._sync_options()
 
                 messagebox.showinfo(
                     "Settings updated" if not initial else "Scale set",
@@ -1511,7 +2806,7 @@ class AnalyzerUI(tk.Frame):
             try:
                 results, front, randoms, results_3d, front_3d, randoms_3d = (
                     self._run_in_background(
-                        quantify.analyze,
+                        analyze,
                         graph,
                         enable_3d=config.enable_3d_analysis,
                         n_random=500,
@@ -1563,7 +2858,7 @@ class AnalyzerUI(tk.Frame):
                 results.update(sampling_results)
 
             # Split digitized RSA measurements from Pareto/straightened results.
-            rsa_results, pareto_results = quantify.split_analysis_results(results)
+            rsa_results, pareto_results = split_analysis_results(results)
             rsa_results["filename"] = graph_name_noext
             pareto_results["filename"] = graph_name_noext
             if config.enable_3d_analysis:
@@ -1615,12 +2910,14 @@ class AnalyzerUI(tk.Frame):
             logging.debug(f"PR length: {results['PR length']}")
             logging.debug(f"Tortuosity: {results['Tortuosity']}")
             logging.debug(f"Total root length: {results['Total root length']}")
-            logging.debug(f"Travel distance: {results['Travel distance']}")
+            logging.debug(
+                f"Average travel distance: {results['Travel distance']}"
+            )
             logging.debug(
                 f"Total root length (random): {results['Total root length (random)']}"
             )
             logging.debug(
-                f"Travel distance (random): {results['Travel distance (random)']}"
+                f"Average travel distance (random): {results['Travel distance (random)']}"
             )
 
             self._finish_file_progress()

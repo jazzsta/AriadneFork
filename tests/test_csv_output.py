@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 from networkx.readwrite import json_graph
 
-from ariadne_roots import quantify
+from ariadne_roots.analyze import analyze
 
 
 _ANALYSIS_CACHE = {}
@@ -32,7 +32,7 @@ def _analyze_json(json_path):
     with open(json_path) as f:
         data = json.load(f)
         graph = json_graph.adjacency_graph(data)
-    results, _, _, _, _, _ = quantify.analyze(
+    results, _, _, _, _, _ = analyze(
         graph, enable_3d=False, n_random=10
     )
     _ANALYSIS_CACHE[json_path] = results

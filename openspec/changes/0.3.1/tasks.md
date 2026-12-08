@@ -3,7 +3,7 @@
 - [x] 1.1 Add `report_rsa_*.csv` for digitized RSA measurements.
 - [x] 1.2 Add `report_pareto_*.csv` for straightened-RSA Pareto analysis.
 - [x] 1.3 Restore `report_3d_*.csv` as the separate optional 3D report.
-- [x] 1.4 Split `quantify.analyze()` results into digitized-RSA and Pareto dictionaries.
+- [x] 1.4 Split `analyze.analyze()` results into digitized-RSA and Pareto dictionaries.
 - [x] 1.5 Add digitized `Total root length` and `Travel distance` to the RSA report.
 - [x] 1.6 Rename the Pareto cost fields to `Total root length (straightened)` and `Travel distance (straightened)`.
 

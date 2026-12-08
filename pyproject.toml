@@ -28,6 +28,8 @@ dependencies = [
   "scipy",
   "matplotlib",
   "plotly",
+  "pandas",
+  "scikit-bio",
 ]
 
 # ---- uv dev group for contributors/CI ----

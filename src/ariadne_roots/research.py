@@ -30,19 +30,125 @@ from ariadne_roots.pareto_functions import (
     graph_costs,
     k_nearest_neighbors,
     node_dist,
-    pareto_cost,
     pareto_front,
     pareto_steiner_fast_analytical_preserve_tips_semi_random,
     point_dist,
+    random_steiner_wrapper_analytical,
     satellite_tree,
     steiner_points,
     straighten_tree,
     update_distances_downstream,
 )
 from ariadne_roots.quantify import (
+    DEFAULT_N_RANDOM,
+    calculate_tradeoff,
+    distance_from_front,
     estimate_rounds_for_region,
     save_sampling_html,
 )
+
+
+def _pareto_cost_average_travel(
+    total_root_length,
+    total_travel_distance,
+    alpha,
+    *,
+    n_tips,
+):
+    """Research cost using average travel distance over ``n_tips`` tips.
+
+    Implements ``alpha * L + (1 - alpha) * T / n_tips``. The caller chooses
+    whether ``n_tips`` is the number of tips attached so far or the final tip
+    count.
+    """
+    assert 0 <= alpha <= 1
+    assert n_tips > 0
+
+    return (
+        alpha * total_root_length
+        + (1 - alpha) * total_travel_distance / n_tips
+    )
+
+
+def _pareto_cost_cumulative(total_root_length, total_travel_distance, alpha):
+    """Research cost for raw cumulative travel distance.
+
+    Implements ``alpha * L + (1 - alpha) * T`` without normalization by a tip
+    count.
+    """
+    assert 0 <= alpha <= 1
+
+    total_root_length *= alpha
+    total_travel_distance *= 1 - alpha
+    cost = total_root_length + total_travel_distance
+    return cost
+
+
+def pareto_calcs_raw(H, n_random=DEFAULT_N_RANDOM, tree_payloads=None):
+    """Legacy raw-average Pareto analysis, retained for research comparisons.
+
+    The production analysis pipeline uses the excess-over-best front in
+    :func:`ariadne_roots.analyze.pareto_calcs`.  This function preserves the
+    old raw-average workflow for notebooks and historical comparisons.
+    """
+    H_pareto = H.to_undirected()
+    front_tree_payloads = {} if tree_payloads is not None else None
+
+    front, actual = pareto_front(
+        H_pareto,
+        tree_payloads=front_tree_payloads,
+    )
+
+    if tree_payloads is not None:
+        ordered_keys = sorted(front, key=lambda alpha: front[alpha][0])
+        tree_payloads["front"] = [
+            front_tree_payloads[alpha]
+            for alpha in ordered_keys
+            if alpha in front_tree_payloads
+        ]
+
+    mactual, sactual = actual
+    n_tips = len(get_critical_nodes(H_pareto)) - 1
+    tradeoff_info = calculate_tradeoff(front, actual)
+    plant_alpha, plant_scaling = distance_from_front(front, actual)
+
+    randoms, random_trees = random_steiner_wrapper_analytical(
+        H_pareto, n_random, optimization_rounds=0
+    )
+
+    straight = straighten_tree(H_pareto)
+    if tree_payloads is not None:
+        tree_payloads["actual"] = _tree_hover_payload(straight, None, None)
+        tree_payloads["randoms"] = [
+            _tree_hover_payload(tree, None, None)
+            for tree in random_trees
+        ]
+
+    if randoms:
+        mrand = float(np.mean([x[0] for x in randoms]))
+        srand = float(np.mean([x[1] for x in randoms]))
+        rand_alpha, rand_scaling = distance_from_front(
+            front, (mrand, srand)
+        )
+    else:
+        mrand = float("nan")
+        srand = float("nan")
+        rand_alpha = float("nan")
+        rand_scaling = float("nan")
+
+    results = {
+        "Total root length": float(mactual),
+        "Number of tips": int(n_tips),
+        "Travel distance": float(sactual),
+        "alpha": float(plant_alpha),
+        "scaling distance to front": float(plant_scaling),
+        "Total root length (random)": mrand,
+        "Travel distance (random)": srand,
+        "alpha (random)": float(rand_alpha),
+        "scaling (random)": float(rand_scaling),
+    }
+    results.update(tradeoff_info)
+    return results, front, randoms
 
 
 def random_tree(G,n=1000):
@@ -3069,7 +3175,7 @@ def pareto_steiner_fast_preserve_tips(G, alpha, min_length_factor=0.5, spacing_f
             edge_length = point_dist(p1, p2)
             total_root_length = edge_length
             total_travel_distance = edge_length + H.nodes[u]["distance_to_base"]
-            cost = pareto_cost(
+            cost = _pareto_cost_cumulative(
                 total_root_length=total_root_length,
                 total_travel_distance=total_travel_distance,
                 alpha=alpha,
@@ -3196,7 +3302,7 @@ def optimal_steiner_step(G, H, out_nodes, unpaired_nodes, children_count, alpha,
             total_root_length = edge_length
             total_travel_distance = edge_length + H.nodes[u]["distance_to_base"]
 
-            cost = pareto_cost(
+            cost = _pareto_cost_cumulative(
                 total_root_length=total_root_length,
                 total_travel_distance=total_travel_distance,
                 alpha=alpha,
@@ -3326,7 +3432,8 @@ def pareto_steiner_fast_analytical_preserve_tips(G, alpha, min_length_factor=0.5
                     p_tip=G.nodes[tip]['pos'],
                     dist_to_base_u=H.nodes[u]['distance_to_base'],
                     alpha=alpha,
-                    min_length=min_length
+                    min_length=min_length,
+                    cost_function=_pareto_cost_cumulative,
                 )
                 if point is None:
                     continue
@@ -3673,7 +3780,7 @@ def pareto_steiner_fast(G, alpha, min_length_factor=1.0,spacing_factor=1.0):
             edge_length = point_dist(p1, p2)
             total_root_length = edge_length
             total_travel_distance = edge_length + H.nodes[u]["distance_to_base"]
-            cost = pareto_cost(
+            cost = _pareto_cost_cumulative(
                 total_root_length=total_root_length,
                 total_travel_distance=total_travel_distance,
                 alpha=alpha,
@@ -3857,7 +3964,7 @@ def pareto_steiner_fast_preserve_tips_fixed_spacing_binary_pareto(
                 total_root_length = edge_length
                 total_travel_distance = edge_length + H.nodes[u]["distance_to_base"]
 
-                cost = pareto_cost(
+                cost = _pareto_cost_cumulative(
                     total_root_length=total_root_length,
                     total_travel_distance=total_travel_distance,
                     alpha=alpha,

@@ -3,11 +3,19 @@ import numpy as np
 import random
 
 from bisect import insort
+from functools import partial
 
 STEINER_MIDPOINTS=10
 
 DEFAULT_ALPHAS = np.arange(0, 1.01, 0.01)
 DEFAULT_BETAS = np.arange(0, 1.01, 0.01)
+
+# Extra resolution at the transport-dominated end of the 2D front.
+# 20 values from 0.0005 through 0.0100; 0.01 is already in DEFAULT_ALPHAS.
+SMALL_ALPHAS = np.linspace(0.0005, 0.01, 20)
+DEFAULT_FRONT_ALPHAS = np.unique(
+    np.concatenate([DEFAULT_ALPHAS, SMALL_ALPHAS])
+)
 
 
 def get_critical_nodes(G):
@@ -78,7 +86,7 @@ def straighten_tree(G):
     return H
 
 def graph_costs(G, critical_nodes=None):
-    """Use BFS to compute wiring cost and average travel distance of a graph G.
+    """Use breadth-first search to compute wiring cost and average travel distance of a graph G.
 
     Args:
         G (nx.Graph): The graph to compute the costs for
@@ -89,9 +97,9 @@ def graph_costs(G, critical_nodes=None):
         total_root_length (float): The wiring cost of the graph. Wiring cost is the
             total length of the edges in the network.
         average_travel_distance (float): The mean distance from the root base to
-            the measured nodes. With tip-preserving trees this is the mean
-            base-to-tip path length. By default, all non-base nodes contribute;
-            when critical nodes are specified, only those nodes contribute.
+            the measured nodes. By default, all non-base nodes contribute;
+            when critical nodes are specified, only those nodes contribute. With
+            tip-preserving trees this is the mean base-to-tip path length.
     """
     # initialize costs
     total_root_length = 0
@@ -148,7 +156,7 @@ def graph_costs(G, critical_nodes=None):
     # if not every node was visited, => graph is not connected
     assert len(visited_nodes) == G.number_of_nodes()
 
-    total_root_length = sum(sorted(edge_lengths))
+    total_root_length = sum(edge_lengths)
     if travel_distances_to_base:
         average_travel_distance = (
             sum(travel_distances_to_base) / len(travel_distances_to_base)
@@ -260,13 +268,14 @@ def graph_costs_3d_path_tortuosity(G, critical_nodes=None):
 
 
 def slope_vector(p1, p2):
-    """Given two n-dimensional points, computes the slope m between p1 and p2
+    """Return the displacement vector from ``p1`` to ``p2``.
 
-    We pick the slope specifically such that p1 = p0 + 1 * m
+    In this module "slope" means the affine direction vector ``m`` such that
+    ``p2 = p1 + 1 * m``. For ``0 <= t <= 1``, ``p1 + m * t`` is a point on
+    the line segment from ``p1`` to ``p2``.
 
-    This way, for 0 <= t <= 1, p0 + m*t gives us a point on the line segment from p0 to p1
-
-    this is as simple as m = p1 - p0
+    This is a componentwise displacement, not the scalar Cartesian slope
+    ``dy / dx``. It is computed as ``m = p2 - p1``.
     """
     # points must have the same dimension
     assert len(p1) == len(p2)
@@ -278,15 +287,20 @@ def slope_vector(p1, p2):
 
 
 def delta_point(p1, slope, t):
-    """Given a point p0 and a slope vector, computes p0 + t * slope
+    """Return ``p1 + t * slope`` for an n-dimensional point.
 
-    works for any dimension
+    Here ``slope`` is the affine direction vector produced by
+    :func:`slope_vector`, not the scalar Cartesian slope. For
+    ``0 <= t <= 1``, the result lies on the line segment from ``p1`` toward
+    ``p1 + slope``.
+
+    Works for any dimension.
     """
-    p2 = []
+    point = []
     assert len(p1) == len(slope)
     for i in range(len(p1)):
-        p2.append(p1[i] + t * slope[i])
-    return p2
+        point.append(p1[i] + t * slope[i])
+    return point
 
 
 def steiner_points(p1, p2, npoints=10):
@@ -316,35 +330,61 @@ def steiner_points(p1, p2, npoints=10):
     return midpoints
 
 
-def average_metric_effective_alpha(alpha, n_tips):
-    """Map an average-travel alpha to the equivalent cumulative-travel alpha.
-
-    Minimizing ``alpha * L + (1 - alpha) * D / N`` is equivalent to
-    minimizing ``alpha_eff * L + (1 - alpha_eff) * D`` with
-    ``alpha_eff = N*alpha / (N*alpha + 1 - alpha)``.
-    """
-    if alpha <= 0:
-        return 0.0
-    if alpha >= 1:
-        return 1.0
-    denominator = n_tips * alpha + (1 - alpha)
-    return float(n_tips * alpha / denominator)
-
-
-def pareto_cost(total_root_length, total_travel_distance, alpha):
-    """Compute the weighted Pareto cost.
+def pareto_cost(total_root_length, average_travel_distance, alpha):
+    """Compute the weighted Pareto cost using average travel distance.
 
     alpha tells us how much to prioritize each objective. If it is 0, we only
-    care about travel distance. If it is 1, we only care about wiring cost.
+    care about average travel distance. If it is 1, we only care about wiring
+    cost.
 
     total_root_length: the wiring cost (a.k.a. the material cost)
-    total_travel_distance: the travel-distance cost
+    average_travel_distance: the average base-to-tip travel-distance cost
     """
     assert 0 <= alpha <= 1
 
     total_root_length *= alpha
-    total_travel_distance *= 1 - alpha
-    cost = total_root_length + total_travel_distance
+    average_travel_distance *= 1 - alpha
+    cost = total_root_length + average_travel_distance
+    return cost
+
+
+def _pareto_cost_excess_over_best(
+    total_root_length,
+    total_travel_distance,
+    alpha,
+    *,
+    l_best=1.0,
+    d_sat=1.0,
+    n_tips=1,
+):
+    """Internal weighted cost with each objective normalized by its best value.
+
+    Minimizes ``alpha * L / L_best + (1 - alpha) * D_avg / D_sat``, where
+    ``D_avg = total_travel_distance / n_tips``.
+
+    This callback is used by the analytical tip-preserving generator
+    (``pareto_steiner_fast_analytical_preserve_tips_semi_random``). The
+    generator calls it with the candidate attachment's incremental wiring
+    length and the new tip's cumulative base-to-tip travel length, not the
+    final tree-average travel. Both the average and cumulative passes provide
+    the same kind of candidate-tip cumulative travel; they differ only in
+    ``n_tips``. Dividing that travel by ``n_tips`` expresses the candidate
+    tip's contribution to the average; dividing by ``d_sat`` then normalizes
+    it to the satellite corner. ``n_tips`` is the active divisor: the number
+    of tips attached so far for the average strategy, or the final number of
+    tips for the cumulative strategy.
+
+    The default normalizers are all 1.0, so the unparameterized function is
+    also the raw cumulative cost ``alpha * L + (1 - alpha) * T``.
+    """
+    assert 0 <= alpha <= 1
+    assert l_best > 0
+    assert d_sat > 0
+    assert n_tips > 0
+
+    normalized_length = total_root_length / l_best
+    normalized_travel = total_travel_distance / (n_tips * d_sat)
+    cost = alpha * normalized_length + (1 - alpha) * normalized_travel
     return cost
 
 
@@ -504,14 +544,40 @@ def get_min_lateral_length(G, factor=0.5):
 
 
 
-def sample_random_attachment(G, H, out_nodes, min_length):
+def sample_random_attachment(
+    G,
+    H,
+    out_nodes,
+    min_length,
+    allow_base=False,
+    base_min_length=None,
+    base_node=0,
+):
     """
-    Sample a uniformly random valid attachment (edge, tip, lambda, point).
-    Respects the exact same min_length and nude zone constraints as the
-    fixed-spacing algorithm.
+    Sample a random valid attachment.
+
+    Returns ``(u, v, tip, point, attach_type)`` or ``None``. The normal
+    attachment type is ``"edge"``. When ``allow_base`` is True, a direct
+    ``base -> tip`` action is also a candidate and is returned as
+    ``attach_type == "base"``. The number of base children is not fixed.
+
+    Respects the min_length and nude-zone constraints for edge attachments.
+    Direct base edges use ``base_min_length`` (default: ``min_length``).
     """
     if not out_nodes:
         return None
+    if base_min_length is None:
+        base_min_length = min_length
+
+    base_pos = H.nodes[base_node]["pos"]
+    base_tips = []
+    if allow_base:
+        base_tips = [
+            tip
+            for tip in out_nodes
+            if point_dist(base_pos, G.nodes[tip]["pos"])
+            >= base_min_length
+        ]
 
     segments = []
     cumulative = 0.0
@@ -528,12 +594,23 @@ def sample_random_attachment(G, H, out_nodes, min_length):
             continue
 
         # The valid interval on the edge is [min_length, L - min_length].
-        # This directly enforces the nude zone against the endpoints.
+        # This directly enforces the nude zone against the endpoints. With
+        # min_length == 0 the interval is the full edge, so the sampled point
+        # may coincide with an endpoint; the caller still adds a new internal
+        # node, leaving the topology binary but allowing zero-length edges.
         s_lo = min_length
         s_hi = L - min_length
 
         segments.append((cumulative, u, v, L, s_lo, s_hi))
         cumulative += s_hi - s_lo
+
+    if base_tips and (
+        cumulative <= 0
+        or np.random.random()
+        < len(base_tips) / (len(base_tips) + len(segments))
+    ):
+        tip = base_tips[np.random.randint(len(base_tips))]
+        return base_node, base_node, tip, base_pos, "base"
 
     if cumulative > 0:
         r = np.random.uniform(0.0, cumulative)
@@ -560,12 +637,19 @@ def sample_random_attachment(G, H, out_nodes, min_length):
 
         if valid_tips:
             tip = valid_tips[np.random.randint(len(valid_tips))]
-            return u, v, tip, point
+            return u, v, tip, point, "edge"
 
     return None
 
 
-def best_small_edge_attachment(G, H, out_nodes, alpha, min_length):
+def best_small_edge_attachment(
+    G,
+    H,
+    out_nodes,
+    alpha,
+    min_length,
+    cost_function=_pareto_cost_excess_over_best,
+):
     """Return the best deterministic short-edge fallback attachment.
 
     This mirrors the greedy algorithm's ``small_edge`` fallback and is used by
@@ -591,6 +675,7 @@ def best_small_edge_attachment(G, H, out_nodes, alpha, min_length):
                 dist_to_base_u=H.nodes[u]["distance_to_base"],
                 alpha=alpha,
                 min_length=min_length,
+                cost_function=cost_function,
             )
             if attach_type != "small_edge" or point is None:
                 continue
@@ -603,11 +688,14 @@ def best_small_edge_attachment(G, H, out_nodes, alpha, min_length):
 
 def pareto_steiner_fast_analytical_preserve_tips_semi_random(
         G, alpha=None, min_length_factor=0.5,
-        optimization_rounds=0, verbose=False, record=False):
+        optimization_rounds=0, verbose=False, record=False,
+        strategy="average", cost_function=None,
+        cost_function_factory=None, multiple_base_connections=False,
+        min_length=None, base_min_length=None):
     """
     Continuous (analytical) Pareto Steiner tree with tip preservation.
 
-    Enforces the EXACT SAME nude zone constraint as the fixed-spacing algorithm:
+    Enforces the nude zone constraint:
     a new branch point must be at least min_length away from the endpoints of
     the edge it splits, and at least min_length away from the new tip.
 
@@ -616,9 +704,32 @@ def pareto_steiner_fast_analytical_preserve_tips_semi_random(
     included, is drawn at random; with ``optimization_rounds=r`` the first ``r``
     connections follow the Pareto-greedy rule and the rest are random.
 
-    ``alpha`` is the trade-off weight for average travel distance per tip.
-    Internally it is converted to the equivalent cumulative-travel weight
-    because the greedy cost calculations use path lengths.
+    ``alpha`` is the raw trade-off weight in
+    ``alpha * L + (1 - alpha) * T / d``. The strategy chooses the travel
+    divisor ``d``:
+
+    - ``strategy="average"``: ``d = m``, the number of tips attached so far;
+    - ``strategy="cumulative"``: ``d = N``, the final number of tips, fixed.
+
+    The greedy geometry always receives cumulative travel distance ``T``. No
+    transformation of alpha is applied. Supplying ``cost_function`` overrides
+    the two built-in strategies; the callable then receives
+    ``(total_root_length, total_travel_distance, alpha)`` and owns its
+    normalization. If ``cost_function`` is None, ``cost_function_factory`` may
+    be supplied instead: it is called once per step with the active travel
+    divisor and must return a callable with the same signature as
+    ``cost_function``. An explicit ``min_length`` overrides the value derived
+    from ``min_length_factor``.
+
+    ``multiple_base_connections`` adds a direct base-to-tip attachment as a
+    candidate at every step. The number of base children is not fixed, and tips
+    are not assigned to pre-existing basal subtrees: the base simply becomes
+    another possible attachment point. Every non-base attachment still adds a
+    binary internal node.
+
+    ``base_min_length`` overrides the nude-zone threshold for direct edges to
+    the base. It defaults to 0 when ``multiple_base_connections`` is True
+    (basal roots are exempt), otherwise to ``min_length``.
 
     If the construction cannot connect every tip, the partial tree is rejected:
     the function returns ``None`` (or ``(None, frames)`` when ``record=True``).
@@ -626,12 +737,25 @@ def pareto_steiner_fast_analytical_preserve_tips_semi_random(
     if alpha is None:
         alpha = np.random.uniform(0, 1)
     assert 0 <= alpha <= 1
+    if strategy not in ("average", "cumulative"):
+        raise ValueError("strategy must be 'average' or 'cumulative'")
 
     base_node = 0
     critical_nodes = get_critical_nodes(G)
     n_tips = sum(1 for node in critical_nodes if node != 0)
-    alpha = average_metric_effective_alpha(alpha, n_tips)
-    min_length = get_min_lateral_length(G, min_length_factor)
+    if min_length is None:
+        min_length = get_min_lateral_length(G, min_length_factor)
+    else:
+        min_length = float(min_length)
+    if base_min_length is None:
+        # Direct base edges represent roots leaving the base, so they are
+        # exempt from the branch nude-zone constraint when multiple base
+        # connections are enabled. Callers can still override this.
+        base_min_length = (
+            0.0 if multiple_base_connections else min_length
+        )
+    else:
+        base_min_length = float(base_min_length)
 
     H = nx.Graph()
     H.add_node(base_node)
@@ -656,8 +780,12 @@ def pareto_steiner_fast_analytical_preserve_tips_semi_random(
     base_pos = H.nodes[base_node]["pos"]
     valid_first_tips = [
         t for t in out_nodes
-        if point_dist(G.nodes[t]['pos'], base_pos) >= min_length
+        if point_dist(G.nodes[t]['pos'], base_pos) >= base_min_length
     ]
+    if not valid_first_tips:
+        # Basal-tip fallback: the base must connect to some tip even when the
+        # straight-line distance is below the nude-zone threshold.
+        valid_first_tips = list(out_nodes)
     if not valid_first_tips:
         if record:
             return None, frames
@@ -682,9 +810,32 @@ def pareto_steiner_fast_analytical_preserve_tips_semi_random(
     if record:
         frames.append(H.copy())
 
+    # min_length == 0 is permitted for exploratory fronts. Edge attachments
+    # still add one internal node and one tip; direct base attachments add
+    # only a tip. The non-base topology therefore remains binary, but
+    # attachments can coincide with existing nodes/tips, producing zero-length
+    # edges and overlapping coordinates.
     iteration = 2
     while out_nodes:
         use_random = (iteration - 1) >= optimization_rounds
+        tips_after_this_step = n_tips - len(out_nodes) + 1
+        if cost_function is None:
+            divisor = (
+                tips_after_this_step
+                if strategy == "average"
+                else n_tips
+            )
+            if cost_function_factory is not None:
+                step_cost_function = cost_function_factory(divisor)
+            else:
+                step_cost_function = partial(
+                    _pareto_cost_excess_over_best,
+                    l_best=1.0,
+                    d_sat=1.0,
+                    n_tips=divisor,
+                )
+        else:
+            step_cost_function = cost_function
 
         if not use_random:
             # --- GREEDY MODE (Analytical) ---
@@ -692,6 +843,29 @@ def pareto_steiner_fast_analytical_preserve_tips_semi_random(
             best_action = None
             best_cost_small = float('inf')
             best_action_small = None
+
+            if multiple_base_connections:
+                # The base is an extra possible attachment point at every
+                # step. Direct base edges are not forced into a fixed number
+                # of subtrees and do not reserve any tips for a particular
+                # basal root.
+                base_pos = H.nodes[base_node]["pos"]
+                for tip in out_nodes:
+                    dist = point_dist(
+                        base_pos, G.nodes[tip]["pos"]
+                    )
+                    if dist < base_min_length:
+                        continue
+                    cost = step_cost_function(dist, dist, alpha)
+                    if cost < best_cost:
+                        best_cost = cost
+                        best_action = (
+                            base_node,
+                            base_node,
+                            tip,
+                            base_pos,
+                            "base",
+                        )
 
             for u, v in H.edges():
                 if H.nodes[u].get("distance_to_base", float('inf')) > H.nodes[v].get("distance_to_base", float('inf')):
@@ -704,6 +878,7 @@ def pareto_steiner_fast_analytical_preserve_tips_semi_random(
                         p_u=p_u, p_v=p_v, p_tip=G.nodes[tip]['pos'],
                         dist_to_base_u=H.nodes[u]['distance_to_base'],
                         alpha=alpha, min_length=min_length,
+                        cost_function=step_cost_function,
                     )
                     if point is None:
                         continue
@@ -711,30 +886,62 @@ def pareto_steiner_fast_analytical_preserve_tips_semi_random(
                     if attach_type == 'edge':
                         if cost < best_cost:
                             best_cost = cost
-                            best_action = (u, v, tip, point)
+                            best_action = (
+                                u, v, tip, point, "edge"
+                            )
                     elif attach_type == 'small_edge':
                         if cost < best_cost_small:
                             best_cost_small = cost
-                            best_action_small = (u, v, tip, point)
+                            best_action_small = (
+                                u, v, tip, point, "edge"
+                            )
 
             if best_action is not None:
-                u, v, tip, best_point = best_action
+                u, v, tip, best_point, attach_type = best_action
             elif best_action_small is not None:
-                u, v, tip, best_point = best_action_small
+                u, v, tip, best_point, attach_type = (
+                    best_action_small
+                )
             else:
                 break
         else:
             # --- RANDOM MODE ---
-            chosen = sample_random_attachment(G, H, out_nodes, min_length)
+            chosen = sample_random_attachment(
+                G,
+                H,
+                out_nodes,
+                min_length,
+                allow_base=multiple_base_connections,
+                base_min_length=base_min_length,
+            )
             if chosen is None:
-                chosen = best_small_edge_attachment(
-                    G, H, out_nodes, alpha, min_length
+                fallback = best_small_edge_attachment(
+                    G, H, out_nodes, alpha, min_length,
+                    cost_function=step_cost_function,
                 )
-            if chosen is None:
-                break
-            u, v, tip, best_point = chosen
+                if fallback is None:
+                    break
+                u, v, tip, best_point = fallback
+                attach_type = "edge"
+            else:
+                u, v, tip, best_point, attach_type = chosen
 
         # --- APPLY ACTION ---
+        if attach_type == "base":
+            # Direct root-base connection: no new internal node is added.
+            # The base degree can therefore grow beyond one, while every
+            # non-base attachment remains binary.
+            tip_pos = G.nodes[tip]["pos"]
+            dist = point_dist(H.nodes[base_node]["pos"], tip_pos)
+            H.add_node(tip, pos=tip_pos, is_tip=True)
+            H.add_edge(base_node, tip, weight=dist)
+            H.nodes[tip]["distance_to_base"] = dist
+            out_nodes.remove(tip)
+            iteration += 1
+            if record:
+                frames.append(H.copy())
+            continue
+
         new_node = node_index
         node_index += 1
         H.add_node(new_node, pos=tuple(best_point), is_internal=True)
@@ -778,24 +985,94 @@ def pareto_steiner_fast_analytical_preserve_tips_semi_random(
 
 
 def pareto_steiner_fast(
-    G, alpha, **kwargs
+    G, alpha, strategy="average", multiple_base_connections=False, **kwargs
 ):
     """Run the semi-randomized analytical generator in fully greedy mode.
 
     ``optimization_rounds`` is set to the total number of tips plus the base,
-    so every decision is greedy. The travel-distance objective is the average
-    base-to-tip path length. This is the UI's replacement for the separate
-    deterministic analytical implementation.
+    so every decision is greedy. ``strategy="average"`` divides travel by the
+    current number of attached tips; ``strategy="cumulative"`` divides it by
+    the final number of tips. In both cases ``alpha`` is passed through
+    unchanged. This is the UI's replacement for the separate deterministic
+    analytical implementation. With ``multiple_base_connections=True``, direct
+    base-to-tip attachments are available at every step.
     """
     return pareto_steiner_fast_analytical_preserve_tips_semi_random(
         G,
         alpha,
         optimization_rounds=len(get_critical_nodes(G)),
+        strategy=strategy,
+        multiple_base_connections=multiple_base_connections,
         **kwargs,
     )
 
 
-def find_optimal_t_on_analytical(p_u, p_v, p_tip, dist_to_base_u, alpha, min_length):
+def pareto_steiner_fast_excess_best(
+    G, alpha, l_best, d_sat, multiple_base_connections=False,
+    strategy="cumulative", **kwargs
+):
+    """Greedy generator for the excess-over-best normalized objective.
+
+    It minimizes ``alpha * L / L_best + (1 - alpha) * D_avg / D_sat`` with the
+    raw input alpha. The normalization constants are supplied by the caller and
+    no alpha transformation is used. With ``multiple_base_connections=True``,
+    the base is available as an extra attachment point at every step. The
+    number of base children is not fixed, and each non-base attachment remains
+    binary.
+
+    ``strategy="average"`` divides the candidate tip's cumulative travel by the
+    number of tips attached so far. ``strategy="cumulative"`` divides it by the
+    final number of tips (the previous default).
+    """
+    if (
+        not np.isfinite(l_best)
+        or not np.isfinite(d_sat)
+        or l_best <= 0
+        or d_sat <= 0
+    ):
+        return None
+    critical_nodes = get_critical_nodes(G)
+
+    def cost_function_factory(divisor):
+        return partial(
+            _pareto_cost_excess_over_best,
+            l_best=l_best,
+            d_sat=d_sat,
+            n_tips=divisor,
+        )
+
+    return pareto_steiner_fast_analytical_preserve_tips_semi_random(
+        G,
+        alpha,
+        optimization_rounds=len(critical_nodes),
+        strategy=strategy,
+        cost_function_factory=cost_function_factory,
+        multiple_base_connections=multiple_base_connections,
+        **kwargs,
+    )
+
+
+def _cost_function_weights(cost_function, alpha):
+    """Return the wiring and travel coefficients of a linear Pareto cost.
+
+    Both supported costs are positive linear combinations of the incremental
+    wiring length and the new tip's cumulative travel distance. Evaluating each
+    unit contribution recovers the coefficients the analytical solver needs.
+    """
+    wiring_weight = cost_function(1.0, 0.0, alpha)
+    travel_weight = cost_function(0.0, 1.0, alpha)
+    return float(wiring_weight), float(travel_weight)
+
+
+def find_optimal_t_on_analytical(
+    p_u,
+    p_v,
+    p_tip,
+    dist_to_base_u,
+    alpha,
+    min_length,
+    cost_function=_pareto_cost_excess_over_best,
+):
     """
     Find optimal attachment point along the line from p_u to p_v for tip at p_tip.
 
@@ -805,6 +1082,11 @@ def find_optimal_t_on_analytical(p_u, p_v, p_tip, dist_to_base_u, alpha, min_len
         dist_to_base_u: Distance from base to u
         alpha: Pareto weight
         min_length: Minimum edge length
+        cost_function: Weighted cost over the incremental wiring and the new
+            tip's cumulative travel distance. Defaults to
+            ``_pareto_cost_excess_over_best``, the cost used by the main
+            excess-over-best front. When its identity normalizers are used,
+            this is the raw cumulative cost.
 
     Returns:
         (cost, best_point, attach_type)
@@ -827,9 +1109,14 @@ def find_optimal_t_on_analytical(p_u, p_v, p_tip, dist_to_base_u, alpha, min_len
         dist_to_tip = np.linalg.norm(p_tip - midpoint)
         wiring = dist_to_tip
         travel = dist_to_tip + dist_to_base_u + 0.5 * L
-        cost = pareto_cost(wiring, travel, alpha)
+        cost = cost_function(wiring, travel, alpha)
         return (cost, tuple(midpoint), 'small_edge')
 
+    # min_length == 0 is allowed for exploratory fronts. In that case
+    # t_min = 0 and t_max = 1, so the attachment point can coincide with an
+    # existing endpoint. The caller still inserts a new internal node, so the
+    # topology remains binary; zero-length edges and coincident nodes may
+    # appear.
     t_min = min_length / L
     t_max = 1.0 - t_min
 
@@ -842,19 +1129,33 @@ def find_optimal_t_on_analytical(p_u, p_v, p_tip, dist_to_base_u, alpha, min_len
         d = np.linalg.norm(p_tip - point)
         wiring = d
         travel = d + dist_to_base_u + t * L
-        return pareto_cost(wiring, travel, alpha), d
+        return cost_function(wiring, travel, alpha), d
 
     candidates = [t_min, t_max]
 
-    if alpha == 1.0:
+    # The analytical candidate roots depend only on the relative weight of
+    # wiring and travel, not on the absolute scale of the cost function.
+    wiring_weight, travel_weight = _cost_function_weights(
+        cost_function, alpha
+    )
+    total_weight = wiring_weight + travel_weight
+    if total_weight <= 0:
+        return (float('inf'), None, 'edge')
+    wiring_fraction = wiring_weight / total_weight
+    travel_fraction = travel_weight / total_weight
+
+    if wiring_fraction == 1.0:
         t_perp = w_dot_e / (L * L)
         t_perp = np.clip(t_perp, t_min, t_max)
         candidates.append(t_perp)
-    elif alpha > 0.0:
-        k = 2 * alpha - alpha * alpha
+    elif wiring_fraction > 0.0:
+        k = 2 * wiring_fraction - wiring_fraction * wiring_fraction
         a = L * L
         b = -2.0 * w_dot_e
-        c = (w_dot_e * w_dot_e - (1 - alpha) ** 2 * L * L * w_norm_sq) / (k * L * L)
+        c = (
+            w_dot_e * w_dot_e
+            - travel_fraction * travel_fraction * L * L * w_norm_sq
+        ) / (k * L * L)
         disc = b * b - 4.0 * a * c
 
         if disc >= 0:
@@ -865,7 +1166,7 @@ def find_optimal_t_on_analytical(p_u, p_v, p_tip, dist_to_base_u, alpha, min_len
                     d_root = np.linalg.norm(p_tip - point)
                     if d_root > 1e-12:
                         lhs = (L * L * root - w_dot_e) / d_root
-                        rhs = -(1.0 - alpha) * L
+                        rhs = -travel_fraction * L
                         if abs(lhs - rhs) < 1e-8 or lhs < 0:
                             candidates.append(root)
 
@@ -1252,19 +1553,152 @@ def random_tree_3d_path_tortuosity(G):
     return costs
 
 
-def pareto_front(G, tree_payloads=None):
+def critical_node_mst_length(G, critical_nodes):
+    """Euclidean MST length spanning the critical nodes."""
+    nodes = list(critical_nodes)
+    if len(nodes) < 2:
+        return float("nan")
+    complete = nx.Graph()
+    for index, u in enumerate(nodes):
+        for v in nodes[index + 1:]:
+            complete.add_edge(
+                u,
+                v,
+                weight=float(
+                    point_dist(G.nodes[u]["pos"], G.nodes[v]["pos"])
+                ),
+            )
+    mst = nx.minimum_spanning_tree(complete, weight="weight")
+    return float(
+        sum(data["weight"] for _, _, data in mst.edges(data=True))
+    )
+
+
+def satellite_average_travel(G, critical_nodes):
+    """Mean direct base-to-tip distance."""
+    tips = [
+        node
+        for node in critical_nodes
+        if node != 0 and G.degree(node) == 1
+    ]
+    if not tips:
+        return float("nan")
+    return float(
+        np.mean(
+            [
+                point_dist(G.nodes[0]["pos"], G.nodes[tip]["pos"])
+                for tip in tips
+            ]
+        )
+    )
+
+
+def _cost_dominates(left, right):
+    """Return True when ``left`` Pareto-dominates ``right``."""
+    return (
+        left[0] <= right[0]
+        and left[1] <= right[1]
+        and (left[0] < right[0] or left[1] < right[1])
+    )
+
+
+def pareto_front_excess_best(
+    G, tree_payloads=None, min_length=None, multiple_base_connections=False
+):
+    """Excess-over-best Pareto front for wiring and average travel.
+
+    For each alpha, two analytical generators are run: one with the
+    current-average travel divisor and one with the cumulative-average divisor
+    over all tips. If one result is dominated by the other, only the
+    non-dominated result is kept. If neither dominates, both are retained under
+    the alpha key and a tiny ``alpha + 1e-9`` key.
+
+    ``min_length=0`` is allowed. The generated trees remain binary but may
+    contain zero-length edges and coincident nodes.
+    """
+    for u, v in G.edges():
+        if "weight" not in G[u][v]:
+            G[u][v]["weight"] = point_dist(
+                G.nodes[u]["pos"], G.nodes[v]["pos"]
+            )
+
+    critical_nodes = get_critical_nodes(G)
+    straight = straighten_tree(G)
+    actual = graph_costs(straight, critical_nodes=critical_nodes)
+    l_best = critical_node_mst_length(G, critical_nodes)
+    d_sat = satellite_average_travel(G, critical_nodes)
+
+    # min_length == 0 can leave zero-length edges and coincident nodes in the
+    # generated trees. Only (L, D_avg) is used below, and graph_costs sums
+    # edge lengths, so those degeneracies do not change the front costs.
+    front = {}
+    for alpha in DEFAULT_FRONT_ALPHAS:
+        candidates = []
+        for strategy in ("average", "cumulative"):
+            tree = pareto_steiner_fast_excess_best(
+                G,
+                alpha,
+                l_best,
+                d_sat,
+                min_length=min_length,
+                multiple_base_connections=multiple_base_connections,
+                strategy=strategy,
+            )
+            if tree is None:
+                continue
+            costs = graph_costs(tree, critical_nodes=critical_nodes)
+            candidates.append((strategy, tree, costs))
+
+        if not candidates:
+            continue
+
+        kept = []
+        for strategy, tree, costs in candidates:
+            if any(
+                _cost_dominates(other_costs, costs)
+                for _, _, other_costs in candidates
+            ):
+                continue
+            if any(
+                np.allclose(
+                    costs,
+                    other_costs,
+                    rtol=1e-12,
+                    atol=1e-12,
+                )
+                for _, _, other_costs in kept
+            ):
+                continue
+            kept.append((strategy, tree, costs))
+
+        for index, (strategy, tree, costs) in enumerate(kept):
+            key = alpha if index == 0 else alpha + 1e-9 * index
+            front[key] = [costs[0], costs[1]]
+            if tree_payloads is not None:
+                tree_payloads[key] = _tree_hover_payload(
+                    tree, None, alpha
+                )
+    return clean_pareto_front(front), actual
+
+
+def pareto_front(
+    G, tree_payloads=None, strategy="average", multiple_base_connections=False
+):
     """Compute the Pareto front for wiring cost and average travel distance.
 
     The front is computed with :func:`pareto_steiner_fast` for every alpha in
-    ``DEFAULT_ALPHAS``. Alpha controls the trade-off between wiring cost and
-    average travel distance per tip: lower alpha favours short travel distance,
-    while higher alpha favours short total root length.
+    ``DEFAULT_FRONT_ALPHAS``, which adds 20 extra samples between 0 and 0.01 to
+    the standard ``DEFAULT_ALPHAS`` grid. Alpha controls the trade-off between
+    wiring cost and average travel distance per tip: lower alpha favours short
+    travel distance, while higher alpha favours short total root length.
+    ``strategy`` is passed through to the generator.
 
     Args:
         G (nx.Graph): The graph to compute the Pareto front for
         tree_payloads: Optional mutable dict. When provided, it is filled with
         compact geometry payloads keyed by the same alpha keys as ``front``
         so HTML reports can draw a tree for each front point.
+        strategy: ``"average"`` or ``"cumulative"`` travel divisor.
     Returns:
         front (dict): A dictionary of edge lengths and average travel distances
         for each alpha value on the front
@@ -1295,8 +1729,10 @@ def pareto_front(G, tree_payloads=None):
         if serialize_tree is not None:
             tree_payloads[key] = serialize_tree(tree, None, None)
 
-    for alpha in DEFAULT_ALPHAS:
-        H = pareto_steiner_fast(G, alpha)
+    for alpha in DEFAULT_FRONT_ALPHAS:
+        H = pareto_steiner_fast(
+            G, alpha, strategy=strategy, multiple_base_connections=multiple_base_connections
+        )
         add_tree(alpha, H)
 
     return clean_pareto_front(front), actual
@@ -1348,19 +1784,26 @@ def _tree_hover_payload(tree, rounds, alpha):
     }
 
 
-def random_steiner_wrapper_analytical(G, n, optimization_rounds=0):
+def random_steiner_wrapper_analytical(
+    G, n, optimization_rounds=0, min_length=None, multiple_base_connections=False
+):
     """Random baseline using the analytical tip-preserving Steiner generator.
 
     This is the UI baseline: it uses the same continuous (analytical)
     attachment rule as the optimal front, with ``optimization_rounds=0`` so
     every connection is drawn randomly. Travel distance is reported as the
-    average base-to-tip path length.
+    average base-to-tip path length. With ``multiple_base_connections=True``,
+    direct base-to-tip attachments are available at every step.
     """
     costs, trees = [], []
     for _ in range(n):
         alpha = np.random.uniform(0, 1)
         tree = pareto_steiner_fast_analytical_preserve_tips_semi_random(
-            G, alpha=alpha, optimization_rounds=optimization_rounds
+            G,
+            alpha=alpha,
+            optimization_rounds=optimization_rounds,
+            min_length=min_length,
+            multiple_base_connections=multiple_base_connections,
         )
         if tree is not None:
             m, s = graph_costs(tree, get_critical_nodes(tree))

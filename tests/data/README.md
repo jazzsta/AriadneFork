@@ -38,7 +38,7 @@ When adding new test fixtures:
 
 2. **Generate expected values**:
    ```python
-   from ariadne_roots.quantify import analyze
+   from ariadne_roots.analyze import analyze
    import json
    from networkx.readwrite import json_graph
 

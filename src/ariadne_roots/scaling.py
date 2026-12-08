@@ -73,6 +73,7 @@ def apply_scaling_transformation(results, scale_factor, excluded_fields=None):
             "Median LR angles",
             "LR angles",  # Array of angles (dimensionless) - explicit exclusion
             "LR count",
+            "Number of tips",
             "scaling distance to front",
             "Tortuosity",
             "scaling (random)",
@@ -91,6 +92,8 @@ def apply_scaling_transformation(results, scale_factor, excluded_fields=None):
             "beta",  # Catches beta_3d, beta_3d (random)
             "gamma",  # Catches gamma_3d, gamma_3d (random)
             "epsilon",  # Catches epsilon_3d, epsilon_3d_*, and (random) variants
+            "Ramosity",
+            "Centered Ramosity",
         }
 
     scaled_results = {}

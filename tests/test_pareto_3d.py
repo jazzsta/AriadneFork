@@ -27,6 +27,8 @@ from ariadne_roots.pareto_functions import (
 )
 from ariadne_roots.quantify import (
     distance_from_front_3d,
+)
+from ariadne_roots.analyze import (
     pareto_calcs_3d_path_tortuosity,
 )
 

@@ -279,7 +279,8 @@ All CSV reports include a `filename` column.
 These fields come directly from the digitized graph:
 
 - **Total root length:** Sum of all edge lengths in the digitized root network
-- **Travel distance:** Sum of path lengths from the base to every root tip along the digitized network
+- **Number of tips:** Number of tips used for the average travel distance
+- **Average travel distance:** Mean path length from the base to all root tips along the digitized network
 - **PR length:** Length of the primary root along its digitized axis
 - **PR minimal length:** Euclidean distance from the hypocotyl to the primary-root tip (the unique tip with `LR_index is None`)
 - **Basal zone length:** Length from the hypocotyl to the insertion of the first lateral root along the primary root
@@ -306,18 +307,19 @@ These fields come directly from the digitized graph:
 
 `LR count` and the lateral-root arrays include all root axes with an `LR_index`, including first-order and higher-order laterals.
 
-`Total root length` and `Travel distance` in this report are digitized values; the Pareto report uses `Total root length (straightened)` and `Travel distance (straightened)`.
+`Total root length` and `Average travel distance` in this report are digitized values; the Pareto report uses `Total root length (straightened)` and `Average travel distance (straightened)`.
 
 #### Pareto Analysis Fields (`report_pareto_*.csv`)
 
 These fields use the straightened RSA and the generated Pareto/random architectures:
 
 - **Total root length (straightened):** Sum of all edge lengths in the straightened root network
-- **Travel distance (straightened):** Sum of path lengths from the base to every root tip in the straightened network
+- **Number of tips:** Number of tips used for the average travel distance; total travel distance = average travel distance × number of tips
+- **Average travel distance (straightened):** Mean base-to-tip path length in the straightened network
 - **Alpha:** Trade-off value between growth and transport efficiency
 - **Scaling distance to front:** Pareto optimality value
 - **Total root length (random):** Mean total root length of the randomized analytical baseline
-- **Travel distance (random):** Mean travel distance of the randomized analytical baseline
+- **Average travel distance (random):** Mean base-to-tip path length of the randomized analytical baseline
 - **Alpha (random):** Trade-off value for the mean randomized analytical baseline
 - **Scaling distance to front (random):** Pareto optimality value for the mean randomized analytical baseline
 - **Tradeoff:** `Length_ratio / Distance_ratio`, comparing the actual straightened root's relative length and travel costs to the Steiner (length-optimal) and Satellite (transport-optimal) references
@@ -338,9 +340,9 @@ These fields are computed from semi-random architectures sampled around the actu
 
 #### 3D Pareto Analysis (`report_3d_*.csv`, Optional)
 
-When **"-> Add path tortuosity to Pareto (3D, slower)"** is enabled during analysis, a separate `report_3d_<timestamp>.csv` is written. These 3D fields use the original digitized graph, not the straightened RSA. `Total root length` and `Travel distance` here are the same digitized quantities as the fields with those names in `report_rsa_*.csv`:
+When **"-> Add path tortuosity to Pareto (3D, slower)"** is enabled during analysis, a separate `report_3d_<timestamp>.csv` is written. These 3D fields use the original digitized graph, not the straightened RSA. Its `Total root length` matches the digitized total length; its `Travel distance` is the cumulative base-to-tip path length, while the RSA report uses `Average travel distance`.
 
-- **Total root length / Travel distance:** Material and transport costs of the original graph
+- **Total root length / Travel distance:** Material and cumulative transport costs of the original graph
 - **Path tortuosity:** Sum of tortuosity values for all root paths
 - **alpha_3d, beta_3d, gamma_3d:** Interpolated Pareto weights (α + β + γ = 1)
 - **epsilon_3d:** Multiplicative ε-indicator measuring distance from the 3D Pareto front

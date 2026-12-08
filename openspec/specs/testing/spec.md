@@ -167,7 +167,7 @@ The test suite SHALL include integration tests that verify 3D Pareto analysis pr
 The test suite SHALL include tests that verify the full analysis pipeline produces consistent results.
 
 #### Scenario: analyze() produces identical results across runs
-- **WHEN** `quantify.analyze()` is called twice with same input
+- **WHEN** `analyze.analyze()` is called twice with same input
 - **THEN** all numeric fields in results are identical within 1e-10
 - **AND** all fields in results_3d are identical within 1e-10
 

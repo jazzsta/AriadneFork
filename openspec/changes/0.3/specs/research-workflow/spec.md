@@ -36,7 +36,7 @@ The baseline MUST enforce the same tip, branching, minimum-length, and completen
 - **AND** every sampled tree SHALL satisfy the minimum-length / nude-zone constraint
 
 #### Scenario: Baseline defaults match the application
-- **WHEN** `quantify.analyze()` computes the 2D baseline without an explicit count
+- **WHEN** `analyze.analyze()` computes the 2D baseline without an explicit count
 - **THEN** it SHALL use 100 random trees
 - **AND** the GUI SHALL use 500 random trees
 

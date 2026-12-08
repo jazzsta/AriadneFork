@@ -15,7 +15,7 @@ Ariadne 0.3.1 changes the **2D Pareto analysis**, adds **region classification**
 
 Ariadne 0.3.1 writes two CSV reports, plus an optional third report for 3D analysis:
 
-- `report_rsa_<timestamp>.csv` contains measurements of the original digitized graph: total root length, travel distance, primary/lateral root lengths and angles, zones, `Total minimal Distance`, axis-based `Tortuosity`, barycenter, and convex-hull area. It does not use the straightened RSA, the Pareto front, or random architectures.
+- `report_rsa_<timestamp>.csv` contains measurements of the original digitized graph: total root length, average travel distance, primary/lateral root lengths and angles, zones, `Total minimal Distance`, axis-based `Tortuosity`, barycenter, and convex-hull area. It does not use the straightened RSA, the Pareto front, or random architectures.
 - `report_pareto_<timestamp>.csv` contains the straightened-RSA 2D Pareto analysis: front costs, `alpha`, scaling distance, analytical random baseline, tradeoff fields, and optional region classification.
 - `report_3d_<timestamp>.csv` contains the optional 3D Pareto analysis. The 3D calculation uses the original digitized graph, not the straightened RSA.
 
@@ -60,9 +60,11 @@ Intermediate degree-2 points are removed, and retained nodes are connected by st
 
 Ariadne 0.3.1 uses a **tip-preserving analytical generator**. Every original tip remains a terminal node; tips are never consumed as internal branch points. Constructions also enforce:
 
-- binary branching (each new internal node has two children; the base has at most one),
+- binary branching (each new internal node has two children; with multiple connections to the root base, direct base-to-tip edges are also allowed, so the base may have more than one child),
 - a minimum length / nude-zone constraint,
 - a basal-tip fallback when the closest tip is too close to the base.
+
+When the input has multiple connections to the root base, the generator adds a direct base-to-tip attachment as a candidate at every step. It does not preserve the actual number of basal roots and does not assign tips to pre-existing basal subtrees; the number of base children emerges from the optimization or random sampling. Every non-base attachment still remains binary.
 
 The analytical generator places each new attachment point anywhere along an existing edge, rather than restricting it to a fixed discrete grid.
 
@@ -72,29 +74,41 @@ The analytical generator places each new attachment point anywhere along an exis
 
 ### Cost Function
 
-For a tree with total root length `L`, travel distance `D`, and weight `α`:
+For a tree with total root length `L`, average travel distance `D_avg`, and weight `α`, the main analysis uses the normalized excess-over-best cost:
 
 ```text
-Cost(α) = α · L + (1 - α) · D
+Cost(α) = α · L / L_best + (1 - α) · D_avg / D_sat
 ```
+
+The analytical geometry receives cumulative travel `T`, but `α` is never transformed. Two travel divisors are evaluated:
+
+```text
+average:    D_avg = T / m
+cumulative: D_avg = T / N
+```
+
+where `m` is the number of tips attached so far and `N` is the final number of tips.
 
 - `α = 0`: minimize transport cost only (minimum-travel endpoint).
 - `α = 1`: minimize material cost only (minimum-length endpoint).
 
-Implementation: `pareto_functions.py`, function `pareto_cost()`.
+Implementation: `pareto_functions.py`, function `_pareto_cost_excess_over_best()`.
 
 ### Front Construction
 
-The 2D front is computed by:
+The main 2D excess-over-best front is computed by:
 
-1. Evaluating `α` over `DEFAULT_ALPHAS` (from `0.00` to `1.00` in steps of `0.01`).
-2. For each `α`, running the fully greedy analytical tip-preserving generator (`pareto_steiner_fast()`), which calls the semi-random analytical generator with enough optimization rounds to make every decision greedy.
-3. Recording `(total root length, travel distance)` for each generated tree.
-4. Removing dominated and duplicate points with `clean_pareto_front()`.
+1. Evaluating `α` over `DEFAULT_FRONT_ALPHAS` (the standard `0.00` to `1.00` grid in steps of `0.01`, plus 20 extra samples from `0.0005` to `0.0100`).
+2. For each `α`, running the fully greedy analytical tip-preserving generator twice: once with `strategy="average"` and once with `strategy="cumulative"`.
+3. Recording `(total root length, average travel distance)` for both trees.
+4. If one result Pareto-dominates the other in `(L, D_avg)`, discarding the dominated result. If neither dominates, retaining both.
+5. Removing globally dominated and duplicate points with `clean_pareto_front()`.
 
 The `α = 0` endpoint is the binary, minimum-length-constrained **analytical approximation** of the satellite architecture. It is not the non-binary satellite tree. The `α = 1` endpoint is the analytical Steiner-like endpoint.
 
-Implementation: `pareto_functions.py`, functions `pareto_front()`, `pareto_steiner_fast()`, and `clean_pareto_front()`.
+Implementation: `pareto_functions.py`, functions `pareto_front_excess_best()`, `pareto_steiner_fast_excess_best()`, and `clean_pareto_front()`.
+
+The unnormalized research costs `_pareto_cost_average_travel()` and `_pareto_cost_cumulative()` live in `research.py`. The non-excess `pareto_steiner_fast()` / `pareto_front()` path is retained for research and legacy comparisons.
 
 ---
 
@@ -107,7 +121,7 @@ The distance from an actual tree to the front uses the multiplicative ε-indicat
                                   actual_distance / r_distance)
 ```
 
-`ε ≥ 1`, with `ε = 1` meaning the tree lies on the front.
+`ε ≥ 1`, with `ε = 1` meaning the tree lies on the front. Here `actual_distance` and `r_distance` are average base-to-tip travel distances.
 
 For reporting, Ariadne takes the two front points with the smallest ε and interpolates their α values:
 
@@ -123,7 +137,7 @@ Implementation: `quantify.py`, function `distance_from_front()`.
 
 ## Tradeoff Metric
 
-The tradeoff metric compares the actual root’s length and travel costs with the corresponding Steiner and Satellite reference costs:
+The tradeoff metric compares the actual root’s total length and average travel distance with the corresponding Steiner and Satellite reference costs:
 
 ```text
 Length_ratio   = actual_length / steiner_length
@@ -131,7 +145,7 @@ Distance_ratio = actual_distance / satellite_distance
 Tradeoff       = Length_ratio / Distance_ratio
 ```
 
-The Steiner point is the front point with minimum total length; the Satellite point is the front point with minimum travel distance. A high `Tradeoff` indicates that the root stays closer to the minimum-travel (Satellite) reference than to the minimum-length (Steiner) reference; a low value indicates the opposite.
+The Steiner point is the front point with minimum total length; the Satellite point is the front point with minimum average travel distance. A high `Tradeoff` indicates that the root stays closer to the minimum-travel (Satellite) reference than to the minimum-length (Steiner) reference; a low value indicates the opposite.
 
 Implementation: `quantify.py`, function `calculate_tradeoff()`.
 
@@ -141,7 +155,7 @@ Implementation: `quantify.py`, function `calculate_tradeoff()`.
 
 ### Cost Function
 
-The 3D analysis operates on the original digitized graph and its results are written to `report_3d_<timestamp>.csv` when enabled. Its `Total root length` and `Travel distance` are therefore the same digitized quantities as those fields in `report_rsa_<timestamp>.csv`. It adds path coverage as a third objective:
+The 3D analysis operates on the original digitized graph and its results are written to `report_3d_<timestamp>.csv` when enabled. Its `Total root length` matches the digitized total length; its `Travel distance` is cumulative base-to-tip path length, while the 2D RSA report uses `Average travel distance`. It adds path coverage as a third objective:
 
 ```text
 Cost(α, β) = α · L + β · D - γ · C
@@ -290,6 +304,9 @@ Implementation: `quantify.py`, function `estimate_rounds_for_region()`; UI wrapp
 | Calculation | File | Function |
 |---|---|---|
 | Graph loading | `quantify.py` | `get_graph_from_json()` |
+| Single-RSA pipeline | `analyze.py` | `analyze()` |
+| 2D Pareto results | `analyze.py` | `pareto_calcs()` |
+| 3D Pareto results | `analyze.py` | `pareto_calcs_3d_path_tortuosity()` |
 | 2D Pareto cost | `pareto_functions.py` | `pareto_cost()` |
 | 2D front | `pareto_functions.py` | `pareto_front()` |
 | Greedy analytical generator | `pareto_functions.py` | `pareto_steiner_fast()` |

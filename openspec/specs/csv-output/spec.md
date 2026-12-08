@@ -23,11 +23,11 @@ All analysis results written to CSV SHALL serialize cleanly without Python type 
 All numeric fields in the results dictionary SHALL be Python native types suitable for JSON/CSV serialization.
 
 #### Scenario: Scalar fields are native Python types
-- **WHEN** `quantify.analyze()` returns results
+- **WHEN** `analyze.analyze()` returns results
 - **THEN** numeric scalar fields are `int` or `float`, not `numpy.int64` or `numpy.float64`
 
 #### Scenario: Array fields contain native Python types
-- **WHEN** `quantify.analyze()` returns results with array fields
+- **WHEN** `analyze.analyze()` returns results with array fields
 - **THEN** each element in "LR angles", "LR lengths", "LR minimal lengths" is a Python `float`
 - **AND** no element is an instance of `numpy.floating` or `numpy.integer`
 

@@ -2,12 +2,12 @@
 
 ### Requirement: Digitized and Straightened Cost Separation
 
-`quantify.analyze()` SHALL compute digitized total root length and travel distance from the original graph and SHALL retain them separately from the straightened Pareto costs.
+`analyze.analyze()` SHALL compute digitized total root length and travel distance from the original graph and SHALL retain them separately from the straightened Pareto costs.
 
 The digitized values SHALL be exposed through `Total root length (digitized)` and `Travel distance (digitized)` for report splitting, while the existing Pareto keys SHALL remain the straightened costs.
 
 #### Scenario: Digitized costs are computed from the original graph
-- **WHEN** `quantify.analyze()` is called
+- **WHEN** `analyze.analyze()` is called
 - **THEN** `Total root length (digitized)` SHALL equal `graph_costs()` on the original graph
 - **AND** `Travel distance (digitized)` SHALL equal the sum of base-to-tip path lengths on the original graph
 

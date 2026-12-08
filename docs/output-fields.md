@@ -6,7 +6,7 @@ Ariadne writes two CSV reports per analysis run, plus an optional third 3D repor
 
 | Report | Contents | Data source |
 |---|---|---|
-| `report_rsa_<timestamp>.csv` | Basic RSA measurements: root lengths, travel distance, lateral-root counts and angles, zones, tortuosity, barycenter, convex-hull area. | Original digitized graph. No straightening and no Pareto/random analysis. |
+| `report_rsa_<timestamp>.csv` | Basic RSA measurements: root lengths, average travel distance, lateral-root counts and angles, zones, tortuosity, barycenter, convex-hull area. | Original digitized graph. No straightening and no Pareto/random analysis. |
 | `report_pareto_<timestamp>.csv` | 2D Pareto analysis: front costs, optimality distance, random baseline, tradeoff fields, and optional region classification. | Straightened RSA and generated Pareto/random architectures. |
 | `report_3d_<timestamp>.csv` | Optional 3D Pareto analysis with path coverage as a third objective. | Original digitized graph. |
 
@@ -17,7 +17,7 @@ Ariadne 0.3.1 splits the previous single 2D report into the `report_rsa_*.csv` a
 - 2D Pareto values, `alpha`, scaling distance, and tradeoff values can differ from 0.2.0 because the 2D front now uses the analytical tip-preserving generator and compares against the straightened RSA.
 - The tradeoff component fields are now `Length_ratio` (`actual_length / steiner_length`) and `Distance_ratio` (`actual_distance / satellite_distance`); they replace the earlier `Actual_ratio` and `Optimal_ratio` names.
 - Zone lengths now assign each primary-root segment to the zone in which it ends, so segments ending at the first and last lateral-root insertions are counted in the basal and branched zones respectively.
-- `Total root length (random)`, `Travel distance (random)`, `alpha (random)`, and `scaling (random)` now describe the randomized analytical baseline rather than the 0.2.0 random-spanning-tree model.
+- `Total root length (random)`, `Average travel distance (random)`, `alpha (random)`, and `scaling (random)` now describe the randomized analytical baseline rather than the 0.2.0 random-spanning-tree model.
 - Scaling is now dimension-aware: lengths use the scale factor, areas use its square, and inverse-length densities use its inverse.
 - The 3D report remains separate as `report_3d_<timestamp>.csv` and uses the original digitized graph. The old spanning-tree 3D baseline is unchanged from 0.2.0.
 - When region classification is disabled, the six classification columns and the sampling report are omitted.
@@ -33,7 +33,7 @@ Scaling is applied according to each field's dimension:
 
 | Dimension | Scaling rule | Examples |
 |---|---|---|
-| Length | multiply by `s` | `PR length`, `Travel distance`, `Steiner_length`, `Barycenter x displacement` |
+| Length | multiply by `s` | `PR length`, `Average travel distance`, `Steiner_length`, `Barycenter x displacement` |
 | Area | multiply by `s²` | `Convex Hull Area` |
 | Inverse length | divide by `s` | `LR density`, `Branched Zone density` |
 | Dimensionless | unchanged | `alpha`, `Tradeoff`, `Tortuosity`, angles, counts, 3D ratios |
@@ -51,7 +51,8 @@ These fields come directly from the digitized graph. They do not use the straigh
 | Field | Description | Units | Range |
 |---|---|---|---|
 | `Total root length` | Sum of all edge lengths in the digitized root network | length | > 0 |
-| `Travel distance` | Sum of path lengths from the base to every root tip along the digitized network | length | > 0 |
+| `Number of tips` | Number of tips used to compute the average travel distance | count | ≥ 1 |
+| `Average travel distance` | Mean path length from the base to all root tips along the digitized network | length | > 0 |
 
 The digitized total root length is also equal to `PR length + Σ LR lengths` when all root axes are included.
 
@@ -108,16 +109,17 @@ These fields use the straightened RSA and the 2D Pareto/random analysis. The opt
 
 ### 2D Pareto Fields
 
-The 2D analysis evaluates the trade-off between total root length (material cost) and travel distance (transport cost) on the straightened RSA.
+The 2D analysis evaluates the trade-off between total root length (material cost) and average travel distance (transport cost) on the straightened RSA.
 
 | Field | Description | Units | Range |
 |---|---|---|---|
 | `Total root length (straightened)` | Sum of all edge lengths in the straightened root network | length | > 0 |
-| `Travel distance (straightened)` | Sum of path lengths from the base to every root tip in the straightened network | length | > 0 |
+| `Number of tips` | Number of tips used to compute the average travel distance | count | ≥ 1 |
+| `Average travel distance (straightened)` | Mean base-to-tip path length in the straightened network; total travel distance = this value × `Number of tips` | length | > 0 |
 | `alpha` | Interpolated trade-off parameter α on the 2D Pareto front | ratio | [0, 1] |
 | `scaling distance to front` | Multiplicative ε-indicator measuring distance from the 2D front | ratio | ≥ 1 |
 | `Total root length (random)` | Mean total root length of the analytical random baseline | length | > 0 |
-| `Travel distance (random)` | Mean travel distance of the analytical random baseline | length | > 0 |
+| `Average travel distance (random)` | Mean base-to-tip path length of the analytical random baseline | length | > 0 |
 | `alpha (random)` | Interpolated α for the mean random baseline | ratio | [0, 1] |
 | `scaling (random)` | ε-indicator for the mean random baseline | ratio | ≥ 1 |
 
@@ -138,9 +140,9 @@ These fields compare the actual root with the length-optimal and transport-optim
 |---|---|---|---|
 | `Tradeoff` | `Length_ratio / Distance_ratio` | ratio | > 0 |
 | `Steiner_length` | Total root length at the minimum-length front point | length | > 0 |
-| `Steiner_distance` | Travel distance at the minimum-length front point | length | > 0 |
+| `Steiner_distance` | Average travel distance at the minimum-length front point | length | > 0 |
 | `Satellite_length` | Total root length at the minimum-travel front point | length | > 0 |
-| `Satellite_distance` | Travel distance at the minimum-travel front point | length | > 0 |
+| `Satellite_distance` | Average travel distance at the minimum-travel front point | length | > 0 |
 | `Length_ratio` | `actual_length / steiner_length` | ratio | > 0 |
 | `Distance_ratio` | `actual_distance / satellite_distance` | ratio | > 0 |
 
@@ -163,7 +165,7 @@ When classification is disabled, all six columns are omitted from the Pareto CSV
 
 ## 3D Pareto Analysis (`report_3d_<timestamp>.csv`, Optional)
 
-These fields are written to the separate `report_3d_<timestamp>.csv` when **“-> Add path tortuosity to Pareto (3D, slower)”** is enabled. The 3D analysis uses the original digitized graph, not the straightened RSA. `Total root length` and `Travel distance` here are the same digitized quantities as the fields with those names in `report_rsa_*.csv`.
+These fields are written to the separate `report_3d_<timestamp>.csv` when **"-> Add path tortuosity to Pareto (3D, slower)"** is enabled. The 3D analysis uses the original digitized graph, not the straightened RSA. Its `Total root length` is the digitized total length; its `Travel distance` is the cumulative base-to-tip path length, whereas the RSA report reports `Average travel distance`.
 
 #### Actual Tree Metrics
 

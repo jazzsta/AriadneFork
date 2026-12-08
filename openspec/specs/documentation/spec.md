@@ -19,7 +19,7 @@ Field names MUST exactly match the strings used in `quantify.py` including:
 
 #### Scenario: Complete field coverage
 - WHEN documentation lists output fields
-- THEN all fields produced by `quantify.analyze()` are documented including `Convex Hull Area`
+- THEN all fields produced by `analyze.analyze()` are documented including `Convex Hull Area`
 
 ### Requirement: Scientific Methods Documentation
 

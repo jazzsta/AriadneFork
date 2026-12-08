@@ -1,4 +1,4 @@
-"""Comprehensive tests for quantify.py module.
+"""Comprehensive tests for quantify.py and analyze.py modules.
 
 Tests cover:
 - distance() - Euclidean distance calculation
@@ -31,11 +31,13 @@ from ariadne_roots.quantify import (
     calculate_plot_buffer,
     distance_from_front,
     calculate_tradeoff,
-    pareto_calcs,
     calc_len_LRs_with_distances,
     find_lowermost_node_of_primary_root,
-    analyze,
     save_pareto_html,
+)
+from ariadne_roots.analyze import (
+    analyze,
+    pareto_calcs,
     split_analysis_results,
 )
 from ariadne_roots.legacy import calculate_convex_hull_area

@@ -16,3 +16,9 @@ Use `@/openspec/AGENTS.md` to learn:
 Keep this managed block so 'openspec update' can refresh the instructions.
 
 <!-- OPENSPEC:END -->
+
+## Interactive RSA plots
+
+All interactive RSA plots must follow the `rsa-hover` skill. Every RSA point
+must show its tree on hover, and holding left click must magnify it 3x.
+Never deliver a hover tooltip without the RSA panel.

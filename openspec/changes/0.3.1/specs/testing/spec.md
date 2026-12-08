@@ -11,7 +11,7 @@ The test suite SHALL verify that digitized RSA measurements and straightened Par
 - **AND** neither report SHALL contain the other report's cost keys
 
 #### Scenario: Analysis exposes digitized costs
-- **WHEN** `quantify.analyze()` is tested on a real graph
+- **WHEN** `analyze.analyze()` is tested on a real graph
 - **THEN** the results SHALL contain `Total root length (digitized)` and `Travel distance (digitized)`
 
 ### Requirement: Dimension-Aware Scaling Test Coverage

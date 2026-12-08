@@ -17,6 +17,7 @@ import pytest
 from networkx.readwrite import json_graph
 
 from ariadne_roots import config, quantify, scaling
+from ariadne_roots.analyze import analyze
 
 
 # Standard precision tolerance for scientific tests
@@ -41,7 +42,7 @@ def analysis_2d(analysis_3d):
 @pytest.fixture(scope="module")
 def analysis_3d(plantB_day11_graph):
     """Run the slower 3D analysis once for all 3D scaling tests."""
-    return quantify.analyze(plantB_day11_graph, enable_3d=True, n_random=10)
+    return analyze(plantB_day11_graph, enable_3d=True, n_random=10)
 
 
 @pytest.fixture
