@@ -510,16 +510,22 @@ class TestScalingIntegration:
             wiring_2d, wiring_3d, rel_tol=1e-8
         ), "2D and 3D should compute same total_root_length"
 
-    def test_3d_and_2d_total_travel_distance_match(self, simple_3node_graph):
-        """Test that 3D and 2D return same total_travel_distance."""
+    def test_3d_cumulative_travel_matches_2d_average(self, simple_3node_graph):
+        """3D cumulative travel equals 2D average travel times the tip count."""
         from ariadne_roots.pareto_functions import graph_costs
 
-        _, delay_2d = graph_costs(simple_3node_graph)
-        _, delay_3d, _ = graph_costs_3d_path_tortuosity(simple_3node_graph)
+        critical = get_critical_nodes(simple_3node_graph)
+        _, delay_2d = graph_costs(
+            simple_3node_graph, critical_nodes=critical
+        )
+        _, delay_3d, _ = graph_costs_3d_path_tortuosity(
+            simple_3node_graph, critical_nodes=critical
+        )
+        n_tips = len(critical) - 1
 
         assert math.isclose(
-            delay_2d, delay_3d, rel_tol=1e-8
-        ), "2D and 3D should compute same total_travel_distance"
+            delay_2d * n_tips, delay_3d, rel_tol=1e-8
+        ), "3D cumulative travel should match 2D average travel × tips"
 
 
 # ========== Parametrized Tests ==========

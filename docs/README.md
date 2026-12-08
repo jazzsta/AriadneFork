@@ -30,10 +30,11 @@ If you're using Ariadne for research and need to cite the underlying methods:
 - Source code: `src/ariadne_roots/`
 - Key modules:
   - `main.py` - Trace and analyze GUI
-  - `quantify.py` - Root trait measurements and single-RSA visualizations
-  - `analyze.py` - Single-RSA analysis pipeline, Pareto wrappers, and report splitting
+  - `quantify.py` - Root trait measurements and static plotting
+  - `analyze.py` - Orchestration for single- and multi-RSA analysis, reports, and workflow entry points
   - `pareto_functions.py` - Shared graph costs, analytical Pareto algorithms, the analytical 2D null model, and 3D Pareto support
-  - `quantify_cos.py` - Clustering, PERMANOVA, and PERMDISP in the common objective space
-  - `research.py` - Self-contained Ariadne 0.3.1 research workflow for IPython/script use
+  - `quantify_cos.py` - Statistical layer for clustering, PERMANOVA, and PERMDISP in the common objective space
+  - `visual_js.py` - Plotly figures, HTML pages, hover panels, and JavaScript rendering helpers
+  - `research.py` - Self-contained Ariadne 0.3.5 research workflow for IPython/script use
 - Tests: `tests/` directory
 - OpenSpec specifications: `openspec/` directory

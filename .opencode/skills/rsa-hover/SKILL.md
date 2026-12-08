@@ -35,9 +35,9 @@ This is a hard requirement for Ariadne plots, not an optional enhancement.
 3. Attach the shared hover script:
 
    ```python
-   from ariadne_roots import quantify
+   from ariadne_roots import visual_js
 
-   post_script = quantify._tree_hover_script(
+   post_script = visual_js.tree_hover_script(
        [],
        None,
        trees_trace_name="",
@@ -76,12 +76,13 @@ Open the HTML and check:
 
 ## Canonical files
 
-- `src/ariadne_roots/quantify.py`
+- `src/ariadne_roots/pareto_functions.py`
   - `_tree_hover_payload`
-  - `_tree_hover_script` (hold left click for 3x)
-- `src/ariadne_roots/quantify_cos.py`
-  - `_checked_tree_payloads`
-  - `_append_tree_hover_script`
+- `src/ariadne_roots/visual_js.py`
+  - `tree_hover_script` (hold left click for 3x)
+  - `append_tree_hover_script`
+  - `checked_tree_payloads`
+- `src/ariadne_roots/analyze.py`
   - `write_clustering_html`
   - `write_permanova_html`
 - Working examples:

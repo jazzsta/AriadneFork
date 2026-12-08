@@ -97,7 +97,7 @@ No classification workflow or CSV fields.
 - Each sample draws `alpha ~ Uniform(0, 1)` and an optimization-round budget between 0 and the number of tips.
 - Accepted trees receive a weight of `1 - d_norm`, so trees near the actual root count more than trees near the ellipse boundary.
 - Weighted means and 95% confidence intervals are computed for the normalized optimization level and `alpha`, using Kish's effective sample size.
-- `classify_region()` is the GUI-facing wrapper and can save the static sampling plot and the interactive sampling HTML report.
+- `classify_region()` in `analyze.py` is the GUI-facing wrapper and can save the static sampling plot and the interactive sampling HTML report.
 - The GUI adds a "Run region classification" checkbox, a sample-count setting (default 5000), and a region-factor setting (default 0.5).
 - The analysis-settings dialog no longer numbers its options. The two options that add computation, 3D Pareto and region classification, are marked with a leading `->`.
 - The six classification fields are `mean_rounds_normalized`, `ci_low_normalized`, `ci_high_normalized`, `local_mean_alpha`, `local_alpha_ci_low`, and `local_alpha_ci_high`.

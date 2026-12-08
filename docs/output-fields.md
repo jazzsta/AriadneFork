@@ -1,6 +1,6 @@
 # Output Fields Reference
 
-This document describes the CSV fields produced by **Ariadne 0.3.1**.
+This document describes the CSV fields produced by **Ariadne 0.3.5**.
 
 Ariadne writes two CSV reports per analysis run, plus an optional third 3D report. All reports contain one row per analyzed root and include a `filename` column.
 
@@ -12,7 +12,7 @@ Ariadne writes two CSV reports per analysis run, plus an optional third 3D repor
 
 ## Changes from Ariadne 0.2.0
 
-Ariadne 0.3.1 splits the previous single 2D report into the `report_rsa_*.csv` and `report_pareto_*.csv` reports described above, and keeps the optional 3D analysis in its own `report_3d_*.csv`. The digitized-RSA report keeps the measurements that depend only on the traced root system; the Pareto report keeps the straightened-tree and optimality analysis.
+Ariadne 0.3.5 splits the previous single 2D report into the `report_rsa_*.csv` and `report_pareto_*.csv` reports described above, and keeps the optional 3D analysis in its own `report_3d_*.csv`. The digitized-RSA report keeps the measurements that depend only on the traced root system; the Pareto report keeps the straightened-tree and optimality analysis.
 
 - 2D Pareto values, `alpha`, scaling distance, and tradeoff values can differ from 0.2.0 because the 2D front now uses the analytical tip-preserving generator and compares against the straightened RSA.
 - The tradeoff component fields are now `Length_ratio` (`actual_length / steiner_length`) and `Distance_ratio` (`actual_distance / satellite_distance`); they replace the earlier `Actual_ratio` and `Optimal_ratio` names.
@@ -109,7 +109,7 @@ These fields use the straightened RSA and the 2D Pareto/random analysis. The opt
 
 ### 2D Pareto Fields
 
-The 2D analysis evaluates the trade-off between total root length (material cost) and average travel distance (transport cost) on the straightened RSA.
+The 2D analysis evaluates the trade-off between total root length (material cost) and average travel distance (transport cost) on the straightened RSA. The static and interactive 2D Pareto plots display these as excess-over-best ratios, `L / L_best` and `(D/N) / D_sat`; the CSV retains the absolute lengths.
 
 | Field | Description | Units | Range |
 |---|---|---|---|
@@ -130,7 +130,7 @@ The 2D analysis evaluates the trade-off between total root length (material cost
 - `scaling distance to front ≈ 1`: root lies close to the Pareto front.
 - `scaling distance to front >> 1`: root is far from optimal.
 
-The 0.3.1 report uses the **analytical randomized** null model: α is random, every connection is random among valid analytical attachments, and tips/minimum-length constraints are enforced. The default is 100 random trees; the GUI uses 500.
+The 0.3.5 report uses the **analytical randomized** null model: α is random, every connection is random among valid analytical attachments, and tips/minimum-length constraints are enforced. The default is 100 random trees; the GUI uses 500.
 
 ### Tradeoff Fields
 
@@ -150,7 +150,7 @@ A `Tradeoff` above 1 indicates that the actual straightened root is relatively c
 
 ### Region Classification Fields
 
-These six fields are present only when **“-> Run region classification (adds report columns)”** is enabled. They are computed from semi-random analytical architectures sampled inside an elliptical region around the actual straightened tree.
+These six fields are present only when **“-> Run region classification (adds report columns)”** is enabled. They are computed from semi-random analytical architectures sampled inside an elliptical region around the actual straightened tree. The default is 2000 samples with radius 1.0; inside points are weighted by the quartic kernel `(1 - d_norm²)²`.
 
 | Field | Description | Units | Range |
 |---|---|---|---|

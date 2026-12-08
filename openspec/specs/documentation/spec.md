@@ -68,6 +68,14 @@ The documentation MUST include:
 - **THEN** all 3D fields (epsilon_3d, alpha_3d, beta_3d, gamma_3d, epsilon components) are documented
 - **AND** the relationship between α + β + γ = 1 is explained
 
+### Requirement: Release Version References
+
+The package metadata and primary README SHALL identify the current release as `0.3.5`.
+
+#### Scenario: Package and README versions agree
+- **WHEN** a user checks `pyproject.toml` or the README header
+- **THEN** both identify the current version as `0.3.5`
+
 ### Requirement: Documentation Discoverability
 
 The README SHALL prominently link to detailed documentation to ensure discoverability.

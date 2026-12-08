@@ -27,7 +27,7 @@ The comparison baseline is the published Ariadne **0.2.0** tag. It provides the 
 - `estimate_rounds_for_region()` sampling around the actual straightened tree.
 - Elliptical target region scaled by the actual tree's distance from the front and `region_factor`.
 - Weighted means and 95% confidence intervals for optimization rounds and `alpha`, using Kish's effective sample size.
-- GUI-facing `classify_region()` wrapper.
+- GUI-facing `classify_region()` wrapper in `analyze.py`.
 - Optional GUI checkbox, sample-count setting (default 5000), and region-factor setting (default 0.5).
 - Six optional CSV fields: `mean_rounds_normalized`, `ci_low_normalized`, `ci_high_normalized`, `local_mean_alpha`, `local_alpha_ci_low`, and `local_alpha_ci_high`.
 - Static sampling plot and interactive sampling HTML report.

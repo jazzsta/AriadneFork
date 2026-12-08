@@ -1,4 +1,4 @@
-"""Ariadne 0.3.1 research workflow.
+"""Ariadne 0.3.5 research workflow.
 
 This module follows the scientific story in *Road to Ariadne 0.3*:
 straightening, tip preservation, fixed-spacing and continuous fronts,
@@ -19,6 +19,9 @@ from matplotlib.colors import LinearSegmentedColormap, hsv_to_rgb
 from matplotlib.path import Path as MplPath
 from scipy.spatial import ConvexHull
 
+# Research comparisons use the raw (non-normalized) analytical and random
+# pipelines. The normalized production workflow lives in analyze.py and is
+# intentionally not imported here.
 from ariadne_roots.pareto_functions import (
     DEFAULT_ALPHAS,
     STEINER_MIDPOINTS,
@@ -44,8 +47,16 @@ from ariadne_roots.quantify import (
     calculate_tradeoff,
     distance_from_front,
     estimate_rounds_for_region,
-    save_sampling_html,
 )
+from ariadne_roots.visual_js import save_sampling_html
+
+
+def _research_semi_random(G, **kwargs):
+    """Call the semi-random generator on the raw research cost path."""
+    kwargs["cost_function_factory"] = None
+    return pareto_steiner_fast_analytical_preserve_tips_semi_random(
+        G, **kwargs
+    )
 
 
 def _pareto_cost_average_travel(
@@ -113,7 +124,11 @@ def pareto_calcs_raw(H, n_random=DEFAULT_N_RANDOM, tree_payloads=None):
     plant_alpha, plant_scaling = distance_from_front(front, actual)
 
     randoms, random_trees = random_steiner_wrapper_analytical(
-        H_pareto, n_random, optimization_rounds=0
+        H_pareto,
+        n_random,
+        optimization_rounds=0,
+        l_best=None,
+        d_sat=None,
     )
 
     straight = straighten_tree(H_pareto)
@@ -2002,7 +2017,7 @@ def plot_randomization_landscape(G, n_trees=500, dest=None):
     print("  Generating 100 fully Pareto-optimal trees...")
     for i in range(100):
         alpha = np.random.uniform(0, 1)
-        tree = pareto_steiner_fast_analytical_preserve_tips_semi_random(
+        tree = _research_semi_random(
             H, alpha=alpha, optimization_rounds=max_rounds
         )
         if tree is not None:
@@ -2017,7 +2032,7 @@ def plot_randomization_landscape(G, n_trees=500, dest=None):
     print("  Generating 100 fully random trees...")
     for i in range(100):
         alpha = np.random.uniform(0, 1)
-        tree = pareto_steiner_fast_analytical_preserve_tips_semi_random(
+        tree = _research_semi_random(
             H, alpha=alpha, optimization_rounds=0
         )
         if tree is not None:
@@ -2034,7 +2049,7 @@ def plot_randomization_landscape(G, n_trees=500, dest=None):
         alpha = np.random.uniform(0, 1)
         rounds = np.random.randint(0, max_rounds + 1)
 
-        tree = pareto_steiner_fast_analytical_preserve_tips_semi_random(
+        tree = _research_semi_random(
             H, alpha=alpha, optimization_rounds=rounds
         )
         if tree is not None:
@@ -2351,7 +2366,7 @@ def comparaplot_four_random(G, n_random=[500,200,300,500], dest=None, verbose=Tr
     costs_rs = []
     for i in range(n_random[3]):
         alpha = np.random.uniform(0, 1)
-        tree = pareto_steiner_fast_analytical_preserve_tips_semi_random(
+        tree = _research_semi_random(
             H, alpha=alpha, optimization_rounds=0
         )
         if i % 100 == 0:
@@ -2525,7 +2540,7 @@ def comparaplot_two_random(
         print(f"Generating {n_ana} analytical random trees...")
     costs_analytical = []
     for i in range(n_ana):
-        tree = pareto_steiner_fast_analytical_preserve_tips_semi_random(
+        tree = _research_semi_random(
             H, alpha=float(shared_alphas[i]), optimization_rounds=optimization_rounds
         )
         if tree is not None:
@@ -2723,7 +2738,7 @@ def comparaplot_random_convergence(
         print(f"Generating {n_ana} analytical random trees...")
     costs_analytical = []
     for i in range(n_ana):
-        tree = pareto_steiner_fast_analytical_preserve_tips_semi_random(
+        tree = _research_semi_random(
             H, alpha=float(shared_alphas[i]), optimization_rounds=0
         )
         if tree is not None:
@@ -3320,11 +3335,12 @@ def sample_region(
     G,
     front,
     actual,
-    n_samples=5000,
-    region_factor=0.5,
+    n_samples=2000,
+    region_factor=1.0,
     html_path=None,
     scale_factor=1.0,
     unit="",
+    normalized_cost=False,
 ):
     """Sample semi-random trees and classify an actual RSA.
 
@@ -3342,6 +3358,7 @@ def sample_region(
         scale_factor=scale_factor,
         collect_trees=html_path is not None,
         verbose=False,
+        normalized_cost=normalized_cost,
     )
     if html_path is not None:
         save_sampling_html(

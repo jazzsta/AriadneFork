@@ -1,25 +1,27 @@
-# Ariadne 0.3.1
+# Ariadne 0.3.5
 
 [![Stable version](https://img.shields.io/pypi/v/ariadne-roots?label=stable "Stable version")](https://pypi.org/project/ariadne-roots/)
 [![Latest pre-release](https://img.shields.io/github/v/release/jazzsta/AriadneFork?include_prereleases&label=pre-release)](https://github.com/jazzsta/AriadneFork/releases)
 
-**Current development version:** `0.3.1`
+**Current development version:** `0.3.5`
 
 🌱 is a small software package for analyzing images of _Arabidopsis thaliana_ roots.
 
 📷 It features a GUI for semi-automated image segmentation
 
-<img src="https://raw.githubusercontent.com/jazzsta/AriadneFork/v0.3.1/assets/color-final.gif" width="250" height="250">
+<img src="assets/color-final.gif" width="250" height="250">
 
 ⏰ with support for time-series GIFs
 
-<img src="https://raw.githubusercontent.com/jazzsta/AriadneFork/v0.3.1/assets/early-final.gif" width="250" height="250">
+<img src="assets/early-final.gif" width="250" height="250">
 
 ☠️ that creates dynamic 2D skeleton graphs of the root system architecture (RSA).
 
 🔍 It's designed specifically to handle complex, messy, and highly-branched root systems well — the same situations in which current methods fail.
 
 📊 It also includes some (very cool) algorithms for analyzing those skeletons, which were mostly developed by other (very cool) people<sup id="a1">[1](#f1)</sup><sup>,</sup><sup id="a2">[2](#f2)</sup>. The focus is on measuring cost-performance trade-offs and Pareto optimality in RSA networks.
+
+📈 Single batches can be clustered, and multiple batches can be compared with PERMANOVA/PERMDISP in the common excess-over-best objective space.
 
 ⚠️ This is very much a work-in-progress! These are custom scripts written for an ongoing research project — so all code is provided as-is.
 
@@ -31,18 +33,18 @@
 
 | Document | Description                                                                     |
 |----------|---------------------------------------------------------------------------------|
-| [Scientific Methods](https://github.com/jazzsta/AriadneFork/blob/v0.3.1/docs/scientific-methods.md) | Pareto optimality calculations, mathematical formulas, and academic references  |
-| [Output Fields Reference](https://github.com/jazzsta/AriadneFork/blob/v0.3.1/docs/output-fields.md) | Complete reference for all CSV output fields with units and interpretation      |
-| [Ariadne 0.3 Research Notebook](https://github.com/jazzsta/AriadneFork/blob/v0.3.1/Ariadne0.3_Exploration.ipynb) | Reproducible pareto fronts, random null models and sampling figures |
+| [Scientific Methods](https://github.com/jazzsta/AriadneFork/blob/v0.3.5/docs/scientific-methods.md) | Pareto optimality calculations, mathematical formulas, and academic references  |
+| [Output Fields Reference](https://github.com/jazzsta/AriadneFork/blob/v0.3.5/docs/output-fields.md) | Complete reference for all CSV output fields with units and interpretation      |
+| [Ariadne 0.3 Research Notebook](https://github.com/jazzsta/AriadneFork/blob/v0.3.5/Ariadne0.3_Exploration.ipynb) | Reproducible pareto fronts, random null models and sampling figures |
 
-For citing the underlying methods, see the [References](#references) section or the [Scientific Methods](https://github.com/jazzsta/AriadneFork/blob/v0.3.1/docs/scientific-methods.md) documentation.
+For citing the underlying methods, see the [References](#references) section or the [Scientific Methods](https://github.com/jazzsta/AriadneFork/blob/v0.3.5/docs/scientific-methods.md) documentation.
 
 ## Installation
 
 Ariadne is installed as a Python package called `ariadne-roots`. We recommend using a package manager and creating an isolated environment for `ariadne-roots` and its dependencies.
 You can find the latest version of `ariadne-roots` on the [Releases](https://github.com/jazzsta/AriadneFork/releases) page.
 
-> **Version note — Ariadne 0.3.1 is not on PyPI yet.** The `pip`, `uv add`, and `uvx` commands below install the older PyPI release (0.2.x), not Ariadne 0.3.1. To install 0.3.1, clone the repository and run it from source:
+> **Version note — Ariadne 0.3.5 is not on PyPI yet.** The `pip`, `uv add`, and `uvx` commands below install the older PyPI release (0.2.x), not Ariadne 0.3.5. To install 0.3.5, clone the repository and run it from source:
 >
 > ```sh
 > git clone https://github.com/jazzsta/AriadneFork.git
@@ -182,7 +184,7 @@ Follow the instructions to install [Miniforge3](https://github.com/conda-forge/m
     pip install --pre ariadne-roots  # Use --pre to include pre-release versions
     ```
     - Omit the `--pre` flag if you only want to install stable releases.
-    - **This installs the PyPI release (0.2.x), not Ariadne 0.3.1.** To use 0.3.1, clone the repository and run `uv sync` as described in the version note at the top of the installation section.
+    - **This installs the PyPI release (0.2.x), not Ariadne 0.3.5.** To use 0.3.5, clone the repository and run `uv sync` as described in the version note at the top of the installation section.
 
 
 ## Usage
@@ -203,7 +205,7 @@ Follow the instructions to install [Miniforge3](https://github.com/conda-forge/m
 1. **Click on “Trace”** to trace roots.
 2. The following window should open:
 
-    <img src="https://raw.githubusercontent.com/jazzsta/AriadneFork/v0.3.1/assets/Trace_Menu.png" width="450" height="450">
+    <img src="assets/Trace_Menu.png" width="450" height="450">
 
 3. **Click on “Import image file”** and select the image to trace the roots.
 4. **Select the zoom factor for your image** 
@@ -238,14 +240,15 @@ Follow the instructions to install [Miniforge3](https://github.com/conda-forge/m
 3. **Run the analysis:**
     - Click on "Analyze" in Ariadne.
 
-    <img src="https://raw.githubusercontent.com/jazzsta/AriadneFork/v0.3.1/assets/Welcome.png" width="400" height="250">
+    <img src="assets/Welcome.png" width="400" height="250">
 
     - **Set analysis settings** (optional):
         - **Scale:** enter the pixel distance and corresponding real distance, then choose a unit (e.g. `mm`, `cm`, `µm`).
         - **3D Pareto:** enable *“-> Add path tortuosity to Pareto (3D, slower)”* to add path coverage as a third objective.
-        - **Region classification:** enabled by default via *“-> Run region classification (adds report columns)”*. It estimates how much greedy optimization and which trade-off direction best describe each root.
-        - **Classification samples:** number of semi-random architectures sampled per root (default `5000`).
-        - **Region factor:** size of the target ellipse around the actual tree (default `0.5`).
+        - **Region classification:** enabled by default via *"-> Run region classification (adds report columns)"*. It estimates how much greedy optimization and which trade-off direction best describe each root.
+        - **Classification samples:** number of semi-random architectures sampled per root (default `2000`).
+        - **Region factor:** size of the target ellipse around the actual tree (default `1.0`).
+        - **Clustering:** for a single batch, enable *"-> Run clustering analysis (single batch only)"* to run Ward clustering with automatic `k` selection. Multiple batches automatically run PERMANOVA/PERMDISP instead.
         - Click **OK** to continue, or **Cancel** to keep the default values.
     - **Select input files**:
         - Choose the .json files to analyze from "location_1"
@@ -262,15 +265,52 @@ Follow the instructions to install [Miniforge3](https://github.com/conda-forge/m
     - A Pareto optimality plot for each root in **PNG**, **SVG**, and interactive **HTML** format.
     - A 3D Pareto plot in **PNG** and **SVG** format when 3D analysis is enabled.
     - An interactive region-sampling **HTML** report when region classification is enabled.
+    - An interactive clustering **HTML** report for a single batch when clustering is enabled.
+    - An interactive PERMANOVA/PERMDISP **HTML** report when more than one batch is analyzed.
     - Up to three timestamped CSV reports:
         - `report_rsa_<timestamp>.csv`: digitized RSA measurements, without straightening, Pareto analysis, or random architectures.
         - `report_pareto_<timestamp>.csv`: Pareto analysis based on the straightened RSA, including the random baseline, tradeoff, and optional region classification.
         - `report_3d_<timestamp>.csv`: optional 3D Pareto analysis, written when 3D analysis is enabled.
     - A shared `plotly.min.js` used by the interactive HTML reports.
 
+The multivariate reports are named `clustering_<batch>_<timestamp>.html` and `permanova_<timestamp>.html`.
+
+### Common Objective-Space Comparisons
+
+Ariadne compares 2D RSA costs in the **common excess-over-best objective space**:
+
+```text
+x = L / L_best
+y = (D/N) / D_sat
+```
+
+This removes the plant-specific absolute scale, so architectures with different overall sizes can be compared directly. No PCA or PCoA is performed; Euclidean distances in these two coordinates are used for the multivariate tests.
+
+#### Single batch: clustering
+
+When exactly one batch is loaded and **“-> Run clustering analysis (single batch only)”** is enabled, Ariadne runs Ward agglomerative clustering on the common-objective-space points. The number of clusters is selected automatically from `k = 2` through `min(8, n_points - 1)` using silhouette scores. The interactive HTML report shows:
+
+- colored cluster assignments,
+- cluster centroids,
+- Voronoi-like nearest-centroid frontiers,
+- a cluster summary with counts and percentages.
+
+Click a cluster to toggle it and double-click to isolate it.
+
+#### Multiple batches: PERMANOVA and PERMDISP
+
+When more than one batch is analyzed, Ariadne automatically runs PERMANOVA and PERMDISP on the same common objective space. It reports:
+
+- global PERMANOVA and PERMDISP tests,
+- pairwise tests when at least one global test is significant,
+- Benjamini-Hochberg-adjusted pairwise p-values,
+- semi-transparent group hulls in the HTML report.
+
+Click a batch label or legend entry to toggle it; double-click to isolate it. All interactive RSA reports also show the corresponding tree on hover, and holding left click magnifies it 3×.
+
 **Note on classification:** If *"-> Run region classification (adds report columns)"* is unchecked, the six classification columns are omitted from `report_pareto_*.csv` and no sampling HTML is generated.
 
-**Note on Units:** If you configured scaling during analysis, lengths in the CSV reports and plots are converted to your chosen units (e.g., mm, cm). Areas are converted with the squared scale factor, and inverse-length densities with its inverse.
+**Note on Units:** If you configured scaling during analysis, lengths in the CSV reports are converted to your chosen units (e.g., mm, cm). Areas are converted with the squared scale factor, and inverse-length densities with its inverse. Pareto and sampling plots use dimensionless excess-over-best ratios instead.
 
 All CSV reports include a `filename` column.
 
@@ -350,7 +390,7 @@ When **"-> Add path tortuosity to Pareto (3D, slower)"** is enabled during analy
 - **Total root length (random) / Travel distance (random) / Path tortuosity (random):** Random-baseline costs
 - **Corner costs (Steiner/Satellite/Coverage):** Reference values for optimal architectures at each corner of the Pareto surface
 
-For complete field descriptions, see the [Output Fields Reference](https://github.com/jazzsta/AriadneFork/blob/v0.3.1/docs/output-fields.md).
+For complete field descriptions, see the [Output Fields Reference](https://github.com/jazzsta/AriadneFork/blob/v0.3.5/docs/output-fields.md).
 
 ##### Keybinds
 * `Left-click`: place/select node. 

@@ -686,6 +686,24 @@ def best_small_edge_attachment(
     return best_action
 
 
+def excess_over_best_cost_factory(l_best, d_sat):
+    """Return a per-step cost factory for the common objective space.
+
+    The returned factory accepts the active travel divisor and produces a
+    callable evaluating
+    ``alpha * L / L_best + (1 - alpha) * (T / divisor) / D_sat``.
+    """
+    def factory(divisor):
+        return partial(
+            _pareto_cost_excess_over_best,
+            l_best=l_best,
+            d_sat=d_sat,
+            n_tips=divisor,
+        )
+
+    return factory
+
+
 def pareto_steiner_fast_analytical_preserve_tips_semi_random(
         G, alpha=None, min_length_factor=0.5,
         optimization_rounds=0, verbose=False, record=False,
@@ -1033,20 +1051,12 @@ def pareto_steiner_fast_excess_best(
         return None
     critical_nodes = get_critical_nodes(G)
 
-    def cost_function_factory(divisor):
-        return partial(
-            _pareto_cost_excess_over_best,
-            l_best=l_best,
-            d_sat=d_sat,
-            n_tips=divisor,
-        )
-
     return pareto_steiner_fast_analytical_preserve_tips_semi_random(
         G,
         alpha,
         optimization_rounds=len(critical_nodes),
         strategy=strategy,
-        cost_function_factory=cost_function_factory,
+        cost_function_factory=excess_over_best_cost_factory(l_best, d_sat),
         multiple_base_connections=multiple_base_connections,
         **kwargs,
     )
@@ -1447,7 +1457,7 @@ def update_distances_downstream(H, start_node, new_dist_to_base):
 
 
 
-def pareto_front_3d_path_tortuosity(G):
+def pareto_front_3d_path_tortuosity(G, progress_callback=None):
     """
     Given a graph G, compute the Pareto front of optimal solutions for the 3D path tortuosity
 
@@ -1456,6 +1466,8 @@ def pareto_front_3d_path_tortuosity(G):
 
     Args:
         G (nx.Graph): The graph to compute the Pareto front for
+        progress_callback: Optional callable(done, total, label) invoked after
+            each valid (alpha, beta) combination.
     Returns:
         front (dict): A dictionary of edge_lengths, travel_distances_to_base, and
             path_coverages for (each alpha, beta) value on the front
@@ -1474,30 +1486,43 @@ def pareto_front_3d_path_tortuosity(G):
     # dictionary of edge_lengths, travel_distances_to_base, and path_coverages for each
     # alpha, beta value on the front
     front = {}
+    combinations = [
+        (alpha, beta)
+        for alpha in DEFAULT_ALPHAS
+        for beta in DEFAULT_BETAS
+        if alpha + beta <= 1
+    ]
+    total_combinations = len(combinations)
 
-    for alpha in DEFAULT_ALPHAS:
-        for beta in DEFAULT_BETAS:
-            # Skip invalid combinations where alpha + beta > 1 (gamma would be negative)
-            if alpha + beta > 1:
-                continue
+    for combination_index, (alpha, beta) in enumerate(
+        combinations, start=1
+    ):
+        H = None
+        # if alpha = 0 and beta = 1 compute the satellite tree in linear time
+        if alpha == 0 and beta == 1:
+            H = satellite_tree(G)
+        else:
+            H = pareto_steiner_fast_3d_path_tortuosity(G, alpha, beta)
 
-            H = None
-            # if alpha = 0 and beta = 1 compute the satellite tree in linear time
-            if alpha == 0 and beta == 1:
-                H = satellite_tree(G)
-            else:
-                H = pareto_steiner_fast_3d_path_tortuosity(G, alpha, beta)
-
-            # compute the wiring cost, conduction delay and path coverage
-            # only the original critical nodes contribute to conduction delay
-            total_root_length, total_travel_distance, total_path_coverage = (
-                graph_costs_3d_path_tortuosity(H, critical_nodes=critical_nodes)
+        # compute the wiring cost, conduction delay and path coverage
+        # only the original critical nodes contribute to conduction delay
+        total_root_length, total_travel_distance, total_path_coverage = (
+            graph_costs_3d_path_tortuosity(H, critical_nodes=critical_nodes)
+        )
+        front[(alpha, beta)] = [
+            total_root_length,
+            total_travel_distance,
+            total_path_coverage,
+        ]
+        if progress_callback is not None:
+            progress_callback(
+                combination_index,
+                total_combinations,
+                (
+                    f"3D front, α = {float(alpha):.2f}, "
+                    f"β = {float(beta):.2f}"
+                ),
             )
-            front[(alpha, beta)] = [
-                total_root_length,
-                total_travel_distance,
-                total_path_coverage,
-            ]
 
     return front, actual
 
@@ -1603,7 +1628,11 @@ def _cost_dominates(left, right):
 
 
 def pareto_front_excess_best(
-    G, tree_payloads=None, min_length=None, multiple_base_connections=False
+    G,
+    tree_payloads=None,
+    min_length=None,
+    multiple_base_connections=False,
+    progress_callback=None,
 ):
     """Excess-over-best Pareto front for wiring and average travel.
 
@@ -1615,6 +1644,9 @@ def pareto_front_excess_best(
 
     ``min_length=0`` is allowed. The generated trees remain binary but may
     contain zero-length edges and coincident nodes.
+
+    ``progress_callback``, when provided, is called as
+    ``progress_callback(done, total, label)`` after each alpha value.
     """
     for u, v in G.edges():
         if "weight" not in G[u][v]:
@@ -1632,7 +1664,8 @@ def pareto_front_excess_best(
     # generated trees. Only (L, D_avg) is used below, and graph_costs sums
     # edge lengths, so those degeneracies do not change the front costs.
     front = {}
-    for alpha in DEFAULT_FRONT_ALPHAS:
+    total_alphas = len(DEFAULT_FRONT_ALPHAS)
+    for alpha_index, alpha in enumerate(DEFAULT_FRONT_ALPHAS, start=1):
         candidates = []
         for strategy in ("average", "cumulative"):
             tree = pareto_steiner_fast_excess_best(
@@ -1650,6 +1683,12 @@ def pareto_front_excess_best(
             candidates.append((strategy, tree, costs))
 
         if not candidates:
+            if progress_callback is not None:
+                progress_callback(
+                    alpha_index,
+                    total_alphas,
+                    f"2D front, α = {float(alpha):.2f}",
+                )
             continue
 
         kept = []
@@ -1678,6 +1717,12 @@ def pareto_front_excess_best(
                 tree_payloads[key] = _tree_hover_payload(
                     tree, None, alpha
                 )
+        if progress_callback is not None:
+            progress_callback(
+                alpha_index,
+                total_alphas,
+                f"2D front, α = {float(alpha):.2f}",
+            )
     return clean_pareto_front(front), actual
 
 
@@ -1785,7 +1830,13 @@ def _tree_hover_payload(tree, rounds, alpha):
 
 
 def random_steiner_wrapper_analytical(
-    G, n, optimization_rounds=0, min_length=None, multiple_base_connections=False
+    G,
+    n,
+    optimization_rounds=0,
+    min_length=None,
+    multiple_base_connections=False,
+    l_best=None,
+    d_sat=None,
 ):
     """Random baseline using the analytical tip-preserving Steiner generator.
 
@@ -1794,7 +1845,23 @@ def random_steiner_wrapper_analytical(
     every connection is drawn randomly. Travel distance is reported as the
     average base-to-tip path length. With ``multiple_base_connections=True``,
     direct base-to-tip attachments are available at every step.
+
+    When ``l_best`` and ``d_sat`` are supplied, the semi-random generator
+    evaluates candidates in the normalized common objective space.
     """
+    cost_function_factory = None
+    if (
+        l_best is not None
+        and d_sat is not None
+        and np.isfinite(l_best)
+        and np.isfinite(d_sat)
+        and l_best > 0
+        and d_sat > 0
+    ):
+        cost_function_factory = excess_over_best_cost_factory(
+            l_best, d_sat
+        )
+
     costs, trees = [], []
     for _ in range(n):
         alpha = np.random.uniform(0, 1)
@@ -1804,6 +1871,7 @@ def random_steiner_wrapper_analytical(
             optimization_rounds=optimization_rounds,
             min_length=min_length,
             multiple_base_connections=multiple_base_connections,
+            cost_function_factory=cost_function_factory,
         )
         if tree is not None:
             m, s = graph_costs(tree, get_critical_nodes(tree))

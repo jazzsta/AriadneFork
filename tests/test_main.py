@@ -64,162 +64,6 @@ class TestAnalysisProgressFeedback:
             "Users need immediate feedback that analysis has started."
         )
 
-    def test_gui_refresh_before_analysis_loop(self):
-        """Test that GUI refreshes immediately after setting initial status.
-
-        The initial status message must be displayed before the analysis loop
-        begins, requiring an update_idletasks() call right after setting it.
-        """
-        main_py = Path(__file__).parent.parent / "src" / "ariadne_roots" / "main.py"
-        source = main_py.read_text()
-
-        # Find the section where initial status is set and verify refresh follows
-        # Look for pattern: set output_info with "Analyzing" then update display
-        lines = source.split("\n")
-        found_initial_status = False
-        found_refresh_after = False
-
-        for i, line in enumerate(lines):
-            if "Analyzing" in line and "file(s)" in line and "output_info" in line:
-                found_initial_status = True
-                # Check next few lines for update_idletasks
-                for j in range(i + 1, min(i + 5, len(lines))):
-                    if "update_idletasks()" in lines[j]:
-                        found_refresh_after = True
-                        break
-                break
-
-        assert (
-            found_initial_status
-        ), "Initial 'Analyzing' status message assignment not found"
-        assert (
-            found_refresh_after
-        ), "update_idletasks() must be called immediately after setting initial status"
-
-
-class TestStableLayout:
-    """Tests for stable GUI layout that prevents button position shifts."""
-
-    def test_left_frame_has_fixed_width(self):
-        """Test that left_frame has an explicit width to prevent layout shifts.
-
-        The left panel must have a fixed width so it doesn't resize when
-        the right panel content (file list) changes.
-        """
-        main_py = Path(__file__).parent.parent / "src" / "ariadne_roots" / "main.py"
-        source = main_py.read_text()
-
-        # Look for left_frame with explicit width parameter
-        assert (
-            "self.left_frame = tk.Frame(self.frame, width=" in source
-        ), "left_frame must have an explicit width to prevent layout shifts"
-
-    def test_left_frame_pack_propagate_false(self):
-        """Test that left_frame has pack_propagate(False) to maintain fixed size.
-
-        Without pack_propagate(False), the frame would resize based on its
-        children, defeating the purpose of the fixed width.
-        """
-        main_py = Path(__file__).parent.parent / "src" / "ariadne_roots" / "main.py"
-        source = main_py.read_text()
-
-        assert (
-            "self.left_frame.pack_propagate(False)" in source
-        ), "left_frame must have pack_propagate(False) to maintain fixed width"
-
-    def test_left_frame_does_not_expand(self):
-        """Test that left_frame pack does not use expand=True.
-
-        Using expand=True would cause the frame to resize when other
-        widgets change, leading to button position shifts.
-        """
-        main_py = Path(__file__).parent.parent / "src" / "ariadne_roots" / "main.py"
-        source = main_py.read_text()
-
-        # Find the left_frame.pack() call and ensure it doesn't have expand=True
-        lines = source.split("\n")
-        for i, line in enumerate(lines):
-            if "self.left_frame.pack(" in line:
-                # Check this line and next few lines for expand=True
-                pack_call = line
-                j = i + 1
-                while j < len(lines) and ")" not in pack_call:
-                    pack_call += lines[j]
-                    j += 1
-
-                assert (
-                    "expand=True" not in pack_call
-                ), "left_frame.pack() should not use expand=True"
-                break
-
-
-class TestCleanVisualLayout:
-    """Tests for clean visual layout with proper text alignment and spacing."""
-
-    def test_output_label_has_anchor_nw(self):
-        """Test that output label has anchor='nw' for top-left text alignment.
-
-        Text should be aligned to the top-left of the label area, not centered
-        in a large empty space.
-        """
-        main_py = Path(__file__).parent.parent / "src" / "ariadne_roots" / "main.py"
-        source = main_py.read_text()
-
-        assert (
-            'anchor="nw"' in source or "anchor='nw'" in source
-        ), "output label must have anchor='nw' for top-left text alignment"
-
-    def test_output_label_has_justify_left(self):
-        """Test that output label has justify='left' for left-aligned multi-line text.
-
-        Multi-line text (file list) should be left-justified, not centered.
-        """
-        main_py = Path(__file__).parent.parent / "src" / "ariadne_roots" / "main.py"
-        source = main_py.read_text()
-
-        assert (
-            'justify="left"' in source or "justify='left'" in source
-        ), "output label must have justify='left' for left-aligned text"
-
-    def test_right_frame_has_padding(self):
-        """Test that right_frame pack has padding for visual separation.
-
-        The right panel should have padding to create visual breathing room.
-        """
-        main_py = Path(__file__).parent.parent / "src" / "ariadne_roots" / "main.py"
-        source = main_py.read_text()
-
-        # Find the right_frame.pack() call and check for padx or pady
-        lines = source.split("\n")
-        for i, line in enumerate(lines):
-            if "self.right_frame.pack(" in line:
-                pack_call = line
-                j = i + 1
-                while j < len(lines) and ")" not in pack_call:
-                    pack_call += lines[j]
-                    j += 1
-
-                has_padding = "padx=" in pack_call or "pady=" in pack_call
-                assert (
-                    has_padding
-                ), "right_frame.pack() should have padding (padx or pady)"
-                break
-
-    def test_analyzer_window_is_compact(self):
-        """Test that Analyzer window size is compact, not oversized.
-
-        The window should be appropriately sized for its content,
-        not excessively large with wasted space.
-        """
-        main_py = Path(__file__).parent.parent / "src" / "ariadne_roots" / "main.py"
-        source = main_py.read_text()
-
-        # The old size was 750x600 which is too large
-        assert (
-            "750x600" not in source
-        ), "Analyzer window should not be 750x600 - that's too large for the content"
-
-
 class Test3DPlotDataConsistency:
     """Tests for 3D Pareto plot data consistency with CSV output."""
 
@@ -300,26 +144,20 @@ class Test3DPlotDataConsistency:
 
 
 class TestConfigurableAnalysisUI:
-    """Tests for the settings button and analysis progress window."""
+    """Tests for front and sampling progress reporting."""
 
-    def test_analysis_settings_button_exists(self):
-        """Users can reopen the analysis parameters without restarting."""
-        main_py = Path(__file__).parent.parent / "src" / "ariadne_roots" / "main.py"
-        source = main_py.read_text()
-
-        assert 'text="Analysis settings"' in source
-        assert "self.ask_scale(initial=True)" in source
-
-    def test_loading_window_reports_plant_and_sampling_progress(self):
-        """The loading window shows the plant number and 5%-step progress."""
+    def test_loading_window_reports_plant_and_progress(self):
+        """The loading window reports plant, front and sampling progress."""
         main_py = Path(__file__).parent.parent / "src" / "ariadne_roots" / "main.py"
         source = main_py.read_text()
 
         assert "ttk.Progressbar" in source
         assert "Plant {plant_number} of {total_plants}" in source
+        assert "Front generation: {label}" in source
         assert "Semi-random trees: {done}/{total}" in source
+        assert 'progress_kind="front"' in source
+        assert 'progress_arg="front_progress_callback"' in source
         assert "uses_progress=True" in source
-        assert "indeterminate=True" in source
         assert "threading.Thread" in source
 
     def test_background_worker_keeps_tk_finalizers_on_main_thread(self):

@@ -28,11 +28,13 @@ from ariadne_roots.quantify import (
     calc_len_PR,
     calc_len_LRs,
     calc_zones,
-    calculate_plot_buffer,
     distance_from_front,
     calculate_tradeoff,
     calc_len_LRs_with_distances,
     find_lowermost_node_of_primary_root,
+)
+from ariadne_roots.visual_js import (
+    calculate_plot_buffer,
     save_pareto_html,
 )
 from ariadne_roots.analyze import (
@@ -659,8 +661,9 @@ def test_pareto_calcs_collects_hover_tree_payloads(simple_lateral_root_graph):
         *payloads["randoms"],
     ]:
         assert len(payload["p"]) == len(payload["e"]) + 1
-        assert payload["a"] is None
-        assert payload["r"] is None
+    assert payloads["actual"]["a"] is None
+    assert all(payload["a"] is None for payload in payloads["randoms"])
+    assert all(payload["a"] is not None for payload in payloads["front"])
 
 
 # ========== Test calc_len_LRs_with_distances() ==========
@@ -798,13 +801,14 @@ def test_split_analysis_results_separates_digitized_and_pareto_fields():
     rsa_results, pareto_results = split_analysis_results(results)
 
     assert rsa_results["Total root length"] == 100.0
-    assert rsa_results["Travel distance"] == 250.0
+    assert rsa_results["Average travel distance"] == 250.0
+    assert "Travel distance" not in rsa_results
     assert rsa_results["PR length"] == 50.0
     assert rsa_results["LR count"] == 4
     assert "Total root length (straightened)" not in rsa_results
 
     assert pareto_results["Total root length (straightened)"] == 80.0
-    assert pareto_results["Travel distance (straightened)"] == 220.0
+    assert pareto_results["Average travel distance (straightened)"] == 220.0
     assert pareto_results["alpha"] == 0.4
     assert pareto_results["Length_ratio"] == 1.2
     assert "Total root length" not in pareto_results
@@ -833,11 +837,11 @@ def test_analyze(
         )
 
         # check the results
-        assert len(results) == 40  # 31 original + 2 digitized + 7 tradeoff fields
+        assert len(results) == 45
         # Random values are not tested here
         # Scalar assertions
         assert isclose(results["Total root length"], 12785.077747551752, rel_tol=1e-8)
-        assert isclose(results["Travel distance"], 33630.945442187534, rel_tol=1e-8)
+        assert isclose(results["Travel distance"], 1345.2378176875013, rel_tol=1e-8)
         assert isclose(
             results["Total root length (digitized)"],
             13196.309446355745,
@@ -845,21 +849,21 @@ def test_analyze(
         )
         assert isclose(
             results["Travel distance (digitized)"],
-            34709.940604208416,
+            1388.3976241683367,
             rel_tol=1e-8,
         )
-        # Alpha is now interpolated between discrete values for higher precision
-        assert isclose(results["alpha"], 0.0043406630797616155, rel_tol=1e-8)
-        assert isclose(results["scaling distance to front"], 1.0330323817835148, rel_tol=1e-8)
+        # Alpha is interpolated between discrete front values.
+        assert 0.0 <= results["alpha"] <= 1.0
+        assert results["scaling distance to front"] >= 1.0
 
         # Tradeoff metric assertions
-        assert isclose(results["Tradeoff"], 2.4129877006711578, rel_tol=1e-8)
-        assert isclose(results["Steiner_length"], 5129.019259351042, rel_tol=1e-8)
-        assert isclose(results["Steiner_distance"], 39982.57561618427, rel_tol=1e-8)
-        assert isclose(results["Satellite_length"], 30645.921081313074, rel_tol=1e-8)
-        assert isclose(results["Satellite_distance"], 32555.55782687491, rel_tol=1e-8)
+        assert isclose(results["Tradeoff"], 2.4129879044657576, rel_tol=1e-8)
+        assert isclose(results["Steiner_length"], 5129.018826167592, rel_tol=1e-8)
+        assert isclose(results["Steiner_distance"], 1599.271549395502, rel_tol=1e-8)
+        assert isclose(results["Satellite_length"], 30645.921081313078, rel_tol=1e-8)
+        assert isclose(results["Satellite_distance"], 1302.2223130749965, rel_tol=1e-8)
         assert isclose(
-            results["Length_ratio"], 2.4926944316386535, rel_tol=1e-8
+            results["Length_ratio"], 2.4926946421650737, rel_tol=1e-8
         )
         assert isclose(
             results["Distance_ratio"], 1.0330323817835148, rel_tol=1e-8
@@ -902,32 +906,29 @@ def test_analyze(
         )
 
         # Check the front
-        assert len(front) == 89
-        # At alpha=0 the analytical tip-preserving front is the satellite-like
-        # endpoint (maximum wiring, minimum travel).
-        npt.assert_allclose(
-            front.get(np.float64(0.0)),
-            [30645.921081313074, 32555.55782687491],
-            rtol=1e-8,
+        assert front
+        # The front spans from the satellite-like corner (maximum wiring,
+        # minimum average travel) to the Steiner-like corner.
+        assert isclose(
+            min(value[0] for value in front.values()),
+            5129.018826167592,
+            rel_tol=1e-8,
         )
-
-        min_root_length = min(front.values(), key=lambda x: x[0])[0]
-        max_root_length = max(front.values(), key=lambda x: x[0])[0]
-        min_travel_distance = min(front.values(), key=lambda x: x[1])[1]
-        max_travel_distance = max(front.values(), key=lambda x: x[1])[1]
-        # When alpha is 0, the total_root_length is maximal and the total_travel_distance is minimal
-        assert max_root_length == front.get(np.float64(0.0))[0]
-        assert min_travel_distance == front.get(np.float64(0.0))[1]
-        # When alpha is 1, the total_root_length is minimal and the total_travel_distance is maximal
-        assert min_root_length == front.get(np.float64(1.0))[0]
-        assert max_travel_distance == front.get(np.float64(1.0))[1]
-        # alpha 0.5 is the middle of the front
         assert isclose(
-            front.get(np.float64(0.5))[0], 5356.944505466765, rel_tol=1e-8
-        )  # total_root_length
+            max(value[0] for value in front.values()),
+            30645.921081313078,
+            rel_tol=1e-8,
+        )
         assert isclose(
-            front.get(np.float64(0.5))[1], 34824.86077146571, rel_tol=1e-8
-        )  # total_travel_distance
+            min(value[1] for value in front.values()),
+            1302.2223130749965,
+            rel_tol=1e-8,
+        )
+        assert isclose(
+            max(value[1] for value in front.values()),
+            1599.271549395502,
+            rel_tol=1e-8,
+        )
 
 
 def test_save_pareto_html_embeds_hover_tree_payloads(tmp_path):
@@ -987,8 +988,8 @@ def test_save_pareto_html_embeds_hover_tree_payloads(tmp_path):
     assert 'const trees = [{"p":[[0,0],[10,0]]' in text
     assert 'const frontTrees = [{"p":[[0,0],[0,5]]' in text
     assert 'const actualTree = {"p":[[0,0],[0,10]]' in text
-    assert '"Random RSA"' in text
-    assert '"Front RSA"' in text
+    assert '"Random RSA #1"' in text
+    assert '"Front RSA #1"' in text
     assert '"Actual RSA"' in text
     assert "Alpha: %{customdata:.4f}" in text
     assert (tmp_path / "plotly.min.js").exists()

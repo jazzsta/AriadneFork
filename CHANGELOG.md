@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-08
+
+Ariadne 0.3.5 moves the 2D analysis and reporting workflow into the common excess-over-best objective space and separates analysis orchestration from statistics and rendering.
+
+### Added
+
+- **Common objective-space reporting.** Pareto and sampling plots display `L / L_best` and `(D/N) / D_sat`; the Pareto CSV retains absolute lengths alongside the corresponding `Length_ratio` and `Distance_ratio` fields.
+- **Common-space random and semi-random generation.** Random baselines and region-classification sampling evaluate candidate attachments with the normalized excess-over-best cost.
+- **Multiple root-base connections.** The analytical front, random baseline, and sampler support direct base-to-tip attachments when the input has more than one connection to the base.
+- **Front-generation progress.** The loading window reports percentage progress for the 2D and 3D fronts.
+- **Independent Ramosity and Centered Ramosity** metrics.
+
+### Changed
+
+- **Analysis architecture.** `analyze.py` is the orchestrator for single- and multi-RSA workflows, `quantify_cos.py` contains the cross-plant common-objective-space statistics, and `visual_js.py` owns Plotly/HTML/JavaScript rendering.
+- **Region classification defaults.** The default sampling count is 2000 and the default neighborhood radius is 1.0.
+- **Quartic weighting.** Sampling uses the smooth compact kernel `(1 - d_norm²)²`.
+- **Pareto plots** now show ratios instead of absolute total length and average travel distance.
+
 ## [0.3.1] - 2026-11-14
 
 Ariadne 0.3.1 restructures the CSV outputs, clarifies digitized versus straightened measurements, and fixes several measurement and scaling inconsistencies.
@@ -154,7 +173,8 @@ This release promotes the 3D Pareto path tortuosity work from [0.2.0a1](#020a1--
 - Multi-file batch processing
 - NetworkX-based graph algorithms for root networks
 
-[Unreleased]: https://github.com/jazzsta/AriadneFork/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/jazzsta/AriadneFork/compare/v0.3.5...HEAD
+[0.3.5]: https://github.com/jazzsta/AriadneFork/compare/v0.3.1...v0.3.5
 [0.3.1]: https://github.com/jazzsta/AriadneFork/compare/v0.3...v0.3.1
 [0.3]: https://github.com/jazzsta/AriadneFork/compare/v0.2.0...v0.3
 [0.2.0]: https://github.com/jazzsta/AriadneFork/compare/v0.2.0a1...v0.2.0

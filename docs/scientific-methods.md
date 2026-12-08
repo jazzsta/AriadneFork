@@ -1,10 +1,10 @@
 # Scientific Methods
 
-This document describes the scientific calculations implemented in **Ariadne 0.3.1**. It covers the Pareto framework, the analytical tip-preserving tree generators, the random null models, the 3D path-tortuosity extension, and the region-classification procedure.
+This document describes the scientific calculations implemented in **Ariadne 0.3.5**. It covers the Pareto framework, the analytical tip-preserving tree generators, the common objective space, clustering, PERMANOVA/PERMDISP, the random null models, the 3D path-tortuosity extension, and the region-classification procedure.
 
 ## Changes from Ariadne 0.2.0
 
-Ariadne 0.3.1 changes the **2D Pareto analysis**, adds **region classification**, and splits the output into a digitized-RSA report, a 2D Pareto-analysis report, and a separate optional 3D report. It does not change the trace GUI or the 3D path-tortuosity calculations.
+Ariadne 0.3.5 changes the **2D Pareto analysis**, adds **region classification**, and splits the output into a digitized-RSA report, a 2D Pareto-analysis report, and a separate optional 3D report. It does not change the trace GUI or the 3D path-tortuosity calculations.
 
 - The 2D front now uses the continuous analytical tip-preserving generator in fully greedy mode. The 0.2.0 fixed-spacing greedy front is replaced.
 - The 2D actual reference is now the straightened RSA, and dominated front points are removed.
@@ -13,7 +13,7 @@ Ariadne 0.3.1 changes the **2D Pareto analysis**, adds **region classification**
 - 2D numerical values, `alpha`, scaling distance, and tradeoff values can differ from 0.2.0 because the underlying 2D algorithms changed.
 - Scaling is dimension-aware: lengths use the scale factor, areas its square, and inverse-length densities its inverse.
 
-Ariadne 0.3.1 writes two CSV reports, plus an optional third report for 3D analysis:
+Ariadne 0.3.5 writes two CSV reports, plus an optional third report for 3D analysis:
 
 - `report_rsa_<timestamp>.csv` contains measurements of the original digitized graph: total root length, average travel distance, primary/lateral root lengths and angles, zones, `Total minimal Distance`, axis-based `Tortuosity`, barycenter, and convex-hull area. It does not use the straightened RSA, the Pareto front, or random architectures.
 - `report_pareto_<timestamp>.csv` contains the straightened-RSA 2D Pareto analysis: front costs, `alpha`, scaling distance, analytical random baseline, tradeoff fields, and optional region classification.
@@ -27,10 +27,13 @@ Ariadne 0.3.1 writes two CSV reports, plus an optional third report for 3D analy
 4. [2D Pareto Analysis](#2d-pareto-analysis)
 5. [Distance to the 2D Front](#distance-to-the-2d-front)
 6. [Tradeoff Metric](#tradeoff-metric)
-7. [3D Pareto Analysis](#3d-pareto-analysis)
-8. [Random Null Models](#random-null-models)
-9. [Region Classification](#region-classification)
-10. [References](#references)
+7. [Common Objective Space](#common-objective-space)
+8. [Clustering in the Common Objective Space](#clustering-in-the-common-objective-space)
+9. [PERMANOVA and PERMDISP](#permanova-and-permdisp)
+10. [3D Pareto Analysis](#3d-pareto-analysis)
+11. [Random Null Models](#random-null-models)
+12. [Region Classification](#region-classification)
+13. [References](#references)
 
 ---
 
@@ -58,7 +61,7 @@ The digitized RSA contains many intermediate points that reflect the tracing res
 
 Intermediate degree-2 points are removed, and retained nodes are connected by straight edges weighted by Euclidean distance. This straightened graph is the reference for the 2D Pareto CSV; the digitized-RSA report and the 3D analysis use the original digitized graph.
 
-Ariadne 0.3.1 uses a **tip-preserving analytical generator**. Every original tip remains a terminal node; tips are never consumed as internal branch points. Constructions also enforce:
+Ariadne 0.3.5 uses a **tip-preserving analytical generator**. Every original tip remains a terminal node; tips are never consumed as internal branch points. Constructions also enforce:
 
 - binary branching (each new internal node has two children; with multiple connections to the root base, direct base-to-tip edges are also allowed, so the base may have more than one child),
 - a minimum length / nude-zone constraint,
@@ -108,7 +111,7 @@ The `α = 0` endpoint is the binary, minimum-length-constrained **analytical app
 
 Implementation: `pareto_functions.py`, functions `pareto_front_excess_best()`, `pareto_steiner_fast_excess_best()`, and `clean_pareto_front()`.
 
-The unnormalized research costs `_pareto_cost_average_travel()` and `_pareto_cost_cumulative()` live in `research.py`. The non-excess `pareto_steiner_fast()` / `pareto_front()` path is retained for research and legacy comparisons.
+The unnormalized research costs `_pareto_cost_average_travel()` and `_pareto_cost_cumulative()` live in `research.py`. The non-excess `pareto_steiner_fast()` / `pareto_front()` path is retained for research and legacy comparisons. Research comparisons must stay on this raw path: `research.sample_region()` defaults to `normalized_cost=False`, and the research semi-random/random wrappers are called without the production normalizers. Do not compare a normalized production front or sampler with the raw fixed-spacing workflows.
 
 ---
 
@@ -148,6 +151,74 @@ Tradeoff       = Length_ratio / Distance_ratio
 The Steiner point is the front point with minimum total length; the Satellite point is the front point with minimum average travel distance. A high `Tradeoff` indicates that the root stays closer to the minimum-travel (Satellite) reference than to the minimum-length (Steiner) reference; a low value indicates the opposite.
 
 Implementation: `quantify.py`, function `calculate_tradeoff()`.
+
+---
+
+## Common Objective Space
+
+The 2D analyses compare architectures after removing the plant-specific absolute scale. Let `L_best` be the minimum total root length on the 2D Pareto front (the Steiner corner) and `D_sat` the minimum average base-to-tip travel distance (the Satellite corner). Each architecture is represented by:
+
+```text
+L' = L / L_best
+D' = (D/N) / D_sat
+```
+
+where `L` is total root length and `D/N` is average travel distance per tip. Both coordinates are dimensionless and satisfy `L' >= 1` and `D' >= 1` for trees on or beyond the front.
+
+This is the same normalization used by the production 2D front cost:
+
+```text
+Cost(α) = α · L / L_best + (1 − α) · (D/N) / D_sat
+```
+
+The analytical front, random baseline, and region-classification sampler therefore optimize or randomize in the same common space. The 3D path-tortuosity analysis is not normalized this way.
+
+The Pareto CSV retains the absolute straightened costs and also exposes the common-space coordinates as `Length_ratio = L / L_best` and `Distance_ratio = (D/N) / D_sat`. Pareto and sampling plots display the ratios directly.
+
+Implementation: `pareto_functions.py`, `excess_over_best_cost_factory()`; `analyze.py`, `pareto_calcs()`; `visual_js.py`, Pareto and sampling plots.
+
+---
+
+## Clustering in the Common Objective Space
+
+For a single batch, Ariadne clusters the points `(L'_i, D'_i)` directly in the common objective space. No PCA, PCoA, or other ordination is used.
+
+The production workflow clusters the raw common-space coordinates; no additional standardization is applied.
+
+The clustering is **Ward agglomerative clustering**, which merges clusters to minimize the increase in within-cluster sum of squares. Ariadne evaluates candidate solutions over:
+
+```text
+k = 2, ..., min(8, n_points − 1)
+```
+
+and selects the solution with the highest silhouette score. For a point `i`, the silhouette is:
+
+```text
+s(i) = (b(i) − a(i)) / max(a(i), b(i))
+```
+
+where `a(i)` is the mean distance to points in its own cluster and `b(i)` is the mean distance to points in the nearest other cluster. The displayed solution is the one with the largest mean silhouette.
+
+The interactive report shows cluster assignments, centroids, and Voronoi-like nearest-centroid frontiers. Clicking a cluster toggles it; double-clicking isolates it.
+
+Implementation: `quantify_cos.py`, `ClusterResult`, `silhouette_score()`, and `ward_cluster()`; orchestration and HTML writing in `analyze.py`; rendering in `visual_js.py`.
+
+---
+
+## PERMANOVA and PERMDISP
+
+For multiple batches, Ariadne tests whether batches differ in the common objective space. The input is the two-column matrix `[L/L_best, (D/N)/D_sat]`; Euclidean distances between these points form the distance matrix used by both tests. No PCA or PCoA is performed.
+
+- **PERMANOVA** tests differences in group centroids using a pseudo-`F` statistic and permutation of group labels.
+- **PERMDISP** tests homogeneity of multivariate dispersions using distances to group medians (`test="median"` in scikit-bio) and permutation.
+
+By default, Ariadne uses 999 permutations, `alpha = 0.05`, and a fixed seed for reproducibility.
+
+Global PERMANOVA and PERMDISP are always reported. If either global test has `p < alpha`, Ariadne runs pairwise PERMANOVA and PERMDISP for every batch pair. Pairwise p-values are Benjamini-Hochberg adjusted separately within each test, and a pair is called different when either adjusted test is significant. This separates a difference in location (PERMANOVA) from a difference in dispersion (PERMDISP); when both are significant, both labels are reported.
+
+The interactive report shows semi-transparent group hulls. Clicking a batch toggles it; double-clicking isolates it.
+
+Implementation: `quantify_cos.py`, `run_permanova_permdisp()`; orchestration and report writing in `analyze.py`; rendering in `visual_js.py`.
 
 ---
 
@@ -213,6 +284,7 @@ The baseline used in the Pareto CSV report is the **randomized analytical** gene
 
 - α is drawn uniformly from `[0, 1]`;
 - `optimization_rounds = 0`, so every connection is chosen randomly among valid analytical attachments;
+- when greedy rounds are requested, candidate attachments are evaluated with the same `α·L/L_best + (1−α)·(D/N)/D_sat` common-space cost.
 - minimum-length, nude-zone, binary-branching, and tip-completeness constraints are enforced.
 
 The reported random costs are the means over the generated trees. The UI uses 500 random trees; `analyze()` defaults to 100 unless overridden.
@@ -252,25 +324,30 @@ radius_length  = region_factor · excess · actual_length
 radius_travel  = region_factor · excess · actual_travel
 ```
 
-If the actual tree lies on the front, a tiny non-zero radius is used so the normalized distance remains defined.
+If the actual tree lies on the front, a tiny non-zero radius is used so the normalized distance remains defined. The default `region_factor` (the UI “radius”) is `1.0`.
+
+Pareto and sampling plots display these costs as excess-over-best ratios, `L / L_best` and `(D/N) / D_sat`, rather than absolute lengths.
 
 ### Sampling
 
-For each of `n_samples` iterations:
+For each of `n_samples` iterations (default `2000`):
 
 - draw `α ~ Uniform(0, 1)`;
 - draw `rounds ~ Uniform{0, 1, ..., n_tips}`;
-- generate a semi-random analytical tree;
+- generate a semi-random analytical tree, with candidate attachments evaluated
+  in the common objective space using
+  `α·L/L_best + (1−α)·(D/N)/D_sat`;
 - retain only complete trees containing every original tip;
 - compute the normalized elliptical distance `d_norm` and accept the tree if `d_norm ≤ 1`.
 
 Accepted trees receive weight:
 
 ```text
-weight = 1 - d_norm
+weight = (1 - d_norm²)²
 ```
 
 so trees near the actual root count more than trees near the ellipse boundary.
+The quartic kernel is smooth at the center and at the boundary.
 
 ### Weighted statistics
 
@@ -285,7 +362,7 @@ The result is a probabilistic classification:
 - **mean optimization level:** how much greedy construction is needed to produce architectures with costs comparable to the real root;
 - **local mean α:** the trade-off direction that best describes the root’s position in the Pareto plane.
 
-Implementation: `quantify.py`, function `estimate_rounds_for_region()`; UI wrapper `classify_region()`.
+Implementation: `quantify.py`, function `estimate_rounds_for_region()`; orchestration wrapper `classify_region()` in `analyze.py`.
 
 ---
 
@@ -307,12 +384,16 @@ Implementation: `quantify.py`, function `estimate_rounds_for_region()`; UI wrapp
 | Single-RSA pipeline | `analyze.py` | `analyze()` |
 | 2D Pareto results | `analyze.py` | `pareto_calcs()` |
 | 3D Pareto results | `analyze.py` | `pareto_calcs_3d_path_tortuosity()` |
+| Interactive HTML reports | `visual_js.py` | `save_pareto_html()`, `save_sampling_html()`, `tree_hover_script()` |
 | 2D Pareto cost | `pareto_functions.py` | `pareto_cost()` |
-| 2D front | `pareto_functions.py` | `pareto_front()` |
-| Greedy analytical generator | `pareto_functions.py` | `pareto_steiner_fast()` |
+| 2D front | `pareto_functions.py` | `pareto_front_excess_best()` |
+| Greedy analytical generator | `pareto_functions.py` | `pareto_steiner_fast_excess_best()` |
 | Semi-random analytical generator | `pareto_functions.py` | `pareto_steiner_fast_analytical_preserve_tips_semi_random()` |
 | 2D distance to front | `quantify.py` | `distance_from_front()` |
 | 2D tradeoff | `quantify.py` | `calculate_tradeoff()` |
+| Common-space clustering | `quantify_cos.py` | `ClusterResult`, `ward_cluster()`, `silhouette_score()` |
+| PERMANOVA / PERMDISP | `quantify_cos.py` | `run_permanova_permdisp()` |
+| Multivariate HTML reports | `analyze.py` | `write_clustering_html()`, `write_permanova_html()` |
 | 3D Pareto cost | `pareto_functions.py` | `pareto_cost_3d_path_tortuosity()` |
 | 3D distance to front | `quantify.py` | `distance_from_front_3d()` |
 | 2D random baseline | `pareto_functions.py` | `random_steiner_wrapper_analytical()` |

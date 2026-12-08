@@ -20,23 +20,36 @@ This fixes the bug where CSV output contained `np.float64(...)` instead of plain
 - **WHEN** `analyze.analyze()` is called
 - **THEN** `results["LR angles"]` is an empty list `[]`
 
-### Requirement: Single-Pass Plot Scaling
+### Requirement: Common Objective-Space Plot Presentation
 
-The visualization pipeline SHALL scale data exactly once, not twice.
+The 2D Pareto visualization pipeline SHALL display costs as excess-over-best ratios, not absolute lengths.
 
-When `main.py` calls `plot_all()`, the data passed MUST be unscaled (pixel values), and `plot_all()` SHALL handle all scaling internally using `config.length_scale_factor`.
+#### Scenario: Static Pareto plot uses ratios
+- **GIVEN** 2D Pareto analysis results from `analyze.analyze()`
+- **WHEN** `plot_all()` is called
+- **THEN** the x-axis is `L / L_best`
+- **AND** the y-axis is `(D/N) / D_sat`
+- **AND** the front, actual tree, and random trees are normalized by the front's best length and travel values
 
-#### Scenario: Unscaled data passed to plot_all
-- **GIVEN** analysis results from `analyze.analyze()`
-- **WHEN** `main.py` calls `plot_all()`
-- **THEN** the `actual` parameter contains unscaled values (from `results`, not `scaled_results`)
-- **AND** the `mrand` and `srand` parameters contain unscaled random tree values
+#### Scenario: Interactive Pareto plot uses ratios
+- **GIVEN** 2D Pareto results with hover payloads
+- **WHEN** `visual_js.save_pareto_html()` is called
+- **THEN** the Plotly axes and hover labels use `L / L_best` and `(D/N) / D_sat`
 
-#### Scenario: Barycenter position matches RSA
-- **GIVEN** a root graph with known barycenter position
-- **WHEN** the Pareto front graph is plotted
-- **THEN** the RSA marker position matches the actual root's position on the scaled graph
-- **AND** the RSA marker is NOT offset due to double-scaling
+### Requirement: Region Sampling Kernel and Defaults
+
+The region-classification sampler SHALL default to 2000 samples and radius 1.0, and SHALL weight accepted points with a quartic kernel.
+
+#### Scenario: Default sampling parameters
+- **WHEN** `estimate_rounds_for_region()` is called without sampling parameters
+- **THEN** `n_samples` defaults to 2000
+- **AND** `region_factor` defaults to 1.0
+
+#### Scenario: Quartic proximity weight
+- **GIVEN** a sampled tree at normalized elliptical distance `d_norm` from the actual tree
+- **WHEN** `d_norm` is between 0 and 1
+- **THEN** its weight is `(1 - d_norm²)²`
+- **AND** samples outside the ellipse have weight zero
 
 ### Requirement: 3D Plot Data Consistency
 

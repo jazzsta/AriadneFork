@@ -148,57 +148,18 @@ class TestPlotScalingConsistency:
 
 
 class TestPlot2DScalingBehavior:
-    """Tests for 2D plot internal scaling behavior.
+    """Tests for 2D plot excess-over-best ratio behavior."""
 
-    These tests verify that plot_all() correctly scales data internally.
-    """
-
-    def test_2d_plot_uses_config_scale_factor(self, test_scale_factor):
-        """Verify 2D plot function uses config.length_scale_factor for scaling.
-
-        We can verify this by checking the plot_all source code contains
-        the scale_data helper that uses config.length_scale_factor.
-        """
+    def test_2d_plot_uses_excess_over_best_ratios(self):
+        """Verify plot_all displays L/L_best and (D/N)/D_sat."""
         import inspect
         from ariadne_roots import quantify
 
-        # Get the source of plot_all
         source = inspect.getsource(quantify.plot_all)
 
-        # Verify it contains the scaling pattern
-        assert "scale_data" in source, "plot_all should have scale_data helper"
-        assert (
-            "config.length_scale_factor" in source
-        ), "plot_all should use config.length_scale_factor"
-
-    def test_2d_plot_data_would_be_scaled(self, analysis_2d, test_scale_factor):
-        """Verify 2D plot would scale data correctly given a scale factor.
-
-        This tests the expected behavior without actually rendering the plot.
-        """
-        # Run analysis
-        results, front, randoms, _, _, _ = analysis_2d
-
-        # Set config scale factor (as main.py would do)
-        original_scale = config.length_scale_factor
-        try:
-            config.length_scale_factor = test_scale_factor
-
-            # Compute what scaled values would be
-            expected_scaled_length = results["Total root length"] * test_scale_factor
-            expected_scaled_distance = results["Travel distance"] * test_scale_factor
-
-            # The front values should also be scaled
-            for alpha, (length, distance) in front.items():
-                expected_front_length = length * test_scale_factor
-                expected_front_distance = distance * test_scale_factor
-
-                # Values should be positive after scaling
-                assert expected_front_length > 0
-                assert expected_front_distance > 0
-
-        finally:
-            config.length_scale_factor = original_scale
+        assert "front_ratio_normalizers" in source
+        assert "L / L_best" in source
+        assert "(D/N) / D_sat" in source
 
 
 class TestPlot3DScalingBehavior:
@@ -296,35 +257,24 @@ class TestPlotCSVConsistency:
     values would match what appears in the scaled CSV output.
     """
 
-    def test_2d_scaled_results_match_expected_csv_values(
-        self, analysis_2d, test_scale_factor
-    ):
-        """Verify scaled 2D results match what would appear in CSV."""
-        # Run analysis
+    def test_2d_plot_ratios_match_front_normalizers(self, analysis_2d):
+        """Verify plot ratios use the front's best length and travel values."""
         results, front, randoms, _, _, _ = analysis_2d
 
-        # Apply scaling (as main.py does for CSV)
-        scaled_results = scaling.apply_scaling_transformation(
-            results, test_scale_factor
+        l_best = min(costs[0] for costs in front.values())
+        d_sat = min(costs[1] for costs in front.values())
+
+        actual_length_ratio = results["Total root length"] / l_best
+        actual_travel_ratio = results["Travel distance"] / d_sat
+
+        assert actual_length_ratio >= 1.0
+        assert actual_travel_ratio >= 1.0
+        assert actual_length_ratio == pytest.approx(
+            results["Length_ratio"], rel=1e-12
         )
-
-        # What plot_all would produce (scaled internally)
-        original_scale = config.length_scale_factor
-        try:
-            config.length_scale_factor = test_scale_factor
-
-            # Simulate internal scaling in plot_all
-            scaled_actual_x = results["Total root length"] * test_scale_factor
-            scaled_actual_y = results["Travel distance"] * test_scale_factor
-
-            # These should match CSV values
-            assert (
-                abs(scaled_actual_x - scaled_results["Total root length"]) < PRECISION
-            )
-            assert abs(scaled_actual_y - scaled_results["Travel distance"]) < PRECISION
-
-        finally:
-            config.length_scale_factor = original_scale
+        assert actual_travel_ratio == pytest.approx(
+            results["Distance_ratio"], rel=1e-12
+        )
 
     def test_3d_scaled_results_should_match_expected_csv_values(
         self, analysis_3d, test_scale_factor

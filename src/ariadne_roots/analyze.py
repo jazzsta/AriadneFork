@@ -1,21 +1,32 @@
-"""Single-RSA analysis pipeline for Ariadne RSAs.
+"""Analysis workflows for Ariadne RSAs.
 
-This module combines per-RSA measurements from :mod:`ariadne_roots.quantify`
-with Pareto fronts and random baselines from
-:mod:`ariadne_roots.pareto_functions`. It is the pipeline layer used by the
-GUI and report writers; individual measurements remain in ``quantify`` and
-the common-objective-space analyses live in ``quantify_cos``.
+This module is the orchestration layer for both pipelines:
+
+- the single-RSA pipeline combines measurements from
+  :mod:`ariadne_roots.quantify` with Pareto fronts and random baselines from
+  :mod:`ariadne_roots.pareto_functions`;
+- the multi-RSA pipeline calls the statistical layer in
+  :mod:`ariadne_roots.quantify_cos` and renders reports with
+  :mod:`ariadne_roots.visual_js`.
+
+Individual measurements remain in ``quantify``, common-objective-space
+statistics remain in ``quantify_cos``, and Plotly/HTML/JavaScript construction
+remains in ``visual_js``.
 """
 
 from __future__ import annotations
 
 import copy
 import logging
+import re
+from pathlib import Path
+from typing import Any, Mapping, Sequence
 
 import networkx as nx
 import numpy as np
 from scipy.spatial import ConvexHull
 
+from ariadne_roots import quantify, visual_js
 from ariadne_roots.pareto_functions import (
     _tree_hover_payload,
     get_critical_nodes,
@@ -29,7 +40,6 @@ from ariadne_roots.pareto_functions import (
 )
 from ariadne_roots.quantify import (
     DEFAULT_N_RANDOM,
-    REGION_CLASSIFICATION_FIELDS,
     calc_len_LRs,
     calc_len_LRs_with_distances,
     calc_len_PR,
@@ -39,10 +49,21 @@ from ariadne_roots.quantify import (
     centered_ramosity,
     distance_from_front,
     distance_from_front_3d,
+    estimate_rounds_for_region,
     find_lowermost_node_of_primary_root,
     ramosity,
 )
+from ariadne_roots.visual_js import save_sampling_html
 
+
+REGION_CLASSIFICATION_FIELDS = (
+    "mean_rounds_normalized",
+    "ci_low_normalized",
+    "ci_high_normalized",
+    "local_mean_alpha",
+    "local_alpha_ci_low",
+    "local_alpha_ci_high",
+)
 
 # Measurements derived directly from the digitized graph. These are written to
 # report_rsa_*.csv and do not use the straightened RSA or the Pareto front.
@@ -138,6 +159,7 @@ def pareto_calcs(
     tree_payloads=None,
     min_length=None,
     multiple_base_connections=False,
+    front_progress_callback=None,
 ):
     """Perform Pareto-related calculations.
 
@@ -155,6 +177,8 @@ def pareto_calcs(
         multiple_base_connections: If True, add direct base-to-tip
             attachments as candidates at every step. The number of base
             children is not fixed; non-base attachments remain binary.
+        front_progress_callback: Optional callable(done, total, label) passed
+            to the 2D front generator.
 
     Returns:
         results, front, randoms
@@ -168,6 +192,7 @@ def pareto_calcs(
         tree_payloads=front_tree_payloads,
         min_length=min_length,
         multiple_base_connections=multiple_base_connections,
+        progress_callback=front_progress_callback,
     )
 
     if tree_payloads is not None:
@@ -179,6 +204,16 @@ def pareto_calcs(
         ]
     mactual, sactual = actual
     n_tips = len(get_critical_nodes(H_pareto)) - 1
+    l_best = (
+        min(costs[0] for costs in front.values())
+        if front
+        else 1.0
+    )
+    d_sat = (
+        min(costs[1] for costs in front.values())
+        if front
+        else 1.0
+    )
 
     # Calculate tradeoff metrics
     tradeoff_info = calculate_tradeoff(front, actual)
@@ -191,6 +226,8 @@ def pareto_calcs(
         optimization_rounds=0,
         min_length=min_length,
         multiple_base_connections=multiple_base_connections,
+        l_best=l_best,
+        d_sat=d_sat,
     )
 
     straight = straighten_tree(H_pareto)
@@ -239,7 +276,7 @@ def pareto_calcs(
     return results, front, randoms
 
 
-def pareto_calcs_3d_path_tortuosity(H):
+def pareto_calcs_3d_path_tortuosity(H, progress_callback=None):
     """Perform Pareto-related calculations using 3D Pareto Front with path tortuosity.
 
     Uses the multiplicative ε-indicator to measure distance from the Pareto front.
@@ -247,6 +284,8 @@ def pareto_calcs_3d_path_tortuosity(H):
 
     Args:
         H (nx.Graph): NetworkX graph representing the root system.
+        progress_callback: Optional callable(done, total, label) passed to the
+            3D front generator.
 
     Returns:
         tuple: (results_dict, front, randoms) where results_dict contains:
@@ -258,7 +297,9 @@ def pareto_calcs_3d_path_tortuosity(H):
             - Corner costs: Steiner_*_3d, Satellite_*_3d, Coverage_*_3d
     """
     # Calculate the Pareto front using the 3D path tortuosity
-    front, actual = pareto_front_3d_path_tortuosity(H)
+    front, actual = pareto_front_3d_path_tortuosity(
+        H, progress_callback=progress_callback
+    )
     # Extract the actual tree values
     # mactual is the total root length, sactual is the total travel distance, and pactual is the path tortuosity
     mactual, sactual, pactual = actual
@@ -331,6 +372,7 @@ def analyze(
     tree_payloads=None,
     min_length=None,
     multiple_base_connections=False,
+    front_progress_callback=None,
 ):
     """Report basic root metrics for a given graph.
 
@@ -347,6 +389,8 @@ def analyze(
                   and region-classification sampler. The 3D
                   path-tortuosity pipeline is skipped because it does not
                   support that structure.
+        front_progress_callback: Optional callable(done, total, label) invoked
+                  during 2D and 3D front generation.
 
     Returns:
         Tuple of (results, front, randoms, results_3d, front_3d, randoms_3d).
@@ -406,6 +450,7 @@ def analyze(
         tree_payloads=tree_payloads,
         min_length=min_length,
         multiple_base_connections=multiple_base_connections,
+        front_progress_callback=front_progress_callback,
     )
     results["Total root length (digitized)"] = float(digitized_root_length)
     results["Travel distance (digitized)"] = float(
@@ -423,7 +468,9 @@ def analyze(
         )
         results_3d, front_3d, randoms_3d = {}, {}, []
     elif enable_3d:
-        results_3d, front_3d, randoms_3d = pareto_calcs_3d_path_tortuosity(H)
+        results_3d, front_3d, randoms_3d = pareto_calcs_3d_path_tortuosity(
+            H, progress_callback=front_progress_callback
+        )
     else:
         results_3d, front_3d, randoms_3d = {}, {}, []
 
@@ -528,3 +575,443 @@ def analyze(
     results["Convex Hull Area"] = float(convex_hull_area)
 
     return results, front, randoms, results_3d, front_3d, randoms_3d
+
+
+def classify_region(
+    H,
+    front,
+    actual,
+    n_samples=2000,
+    region_factor=1.0,
+    save_path=None,
+    save_html_path=None,
+    scale_factor=1.0,
+    unit="",
+    progress_callback=None,
+    verbose=False,
+    min_length=None,
+    multiple_base_connections=False,
+    normalized_cost=True,
+):
+    """Classify a root by its local optimization level and trade-off direction.
+
+    Thin UI-oriented wrapper around
+    ``exploration.estimate_rounds_for_region``. It reuses the Pareto front and
+    straightened-tree reference already computed by
+    :func:`ariadne_roots.analyze.pareto_calcs`, optionally saves the sampling
+    plot, and returns only the dimensionless fields that belong in the Pareto
+    CSV report.
+
+    Args:
+        H: NetworkX graph representing the root system.
+        front: Pareto front dict from
+            :func:`ariadne_roots.analyze.pareto_calcs`.
+        actual: Straightened-tree (wiring, travel) reference from
+            :func:`ariadne_roots.analyze.pareto_calcs`.
+        n_samples: Number of semi-random architectures to sample.
+        region_factor: Ellipse semi-axis scale as a fraction of the actual
+            tree's scaling distance to the front. Default 1.0.
+        save_path: Optional path for the static Matplotlib sampling plot.
+        save_html_path: Optional path for the interactive Plotly sampling plot.
+        scale_factor: Length scale factor used only for plot axes.
+        unit: Length unit label used in the interactive plot.
+        progress_callback: Optional callable(done, total, n_inside) invoked
+            during semi-random tree generation.
+        verbose: Print progress from the sampling routine.
+        multiple_base_connections: If True, sample the variant for
+            multiple connections to the root base.
+        normalized_cost: If True, use the common excess-over-best cost for
+            semi-random attachments. Research comparisons pass False.
+
+    Returns:
+        dict with the six region-classification CSV fields.
+    """
+    sampling = estimate_rounds_for_region(
+        H.to_undirected(),
+        n_samples=n_samples,
+        region_factor=region_factor,
+        plot=save_path is not None,
+        show=False,
+        save_path=save_path,
+        front=front,
+        actual=actual,
+        scale_factor=scale_factor,
+        progress_callback=progress_callback,
+        verbose=verbose,
+        collect_trees=save_html_path is not None,
+        min_length=min_length,
+        multiple_base_connections=multiple_base_connections,
+        normalized_cost=normalized_cost,
+    )
+
+    if save_html_path is not None:
+        save_sampling_html(
+            sampling,
+            save_html_path,
+            scale_factor=scale_factor,
+            region_factor=region_factor,
+            unit=unit,
+        )
+
+    def as_float(value):
+        return None if value is None else float(value)
+
+    return {
+        "mean_rounds_normalized": as_float(sampling["mean_rounds_normalized"]),
+        "ci_low_normalized": as_float(sampling["ci_low_normalized"]),
+        "ci_high_normalized": as_float(sampling["ci_high_normalized"]),
+        "local_mean_alpha": as_float(sampling["mean_alpha"]),
+        "local_alpha_ci_low": as_float(sampling["alpha_ci_low"]),
+        "local_alpha_ci_high": as_float(sampling["alpha_ci_high"]),
+    }
+
+
+def write_clustering_html(
+    result: Any,
+    path: str | Path,
+    *,
+    tree_payloads: Sequence[Any],
+    tree_titles: Sequence[Any] | None = None,
+    sample_labels: Sequence[Any] | None = None,
+    group_labels: Sequence[Any] | None = None,
+    x_label: str = "x",
+    y_label: str = "y",
+    title: str = "Ward clusters",
+    subtitle: str = "",
+    include_plotlyjs: str = "directory",
+) -> Path:
+    n = len(result.points)
+    payloads = visual_js.checked_tree_payloads(tree_payloads, n)
+    titles = visual_js.checked_tree_titles(tree_titles, sample_labels, n)
+    sample_labels_list = (
+        [str(value) for value in sample_labels]
+        if sample_labels is not None
+        else [f"s{index}" for index in range(n)]
+    )
+    group_labels_list = (
+        [str(value) for value in group_labels]
+        if group_labels is not None
+        else ["" for _ in range(n)]
+    )
+    trees_by_trace = {"RSA points": payloads}
+    titles_by_trace = {"RSA points": titles}
+
+    figure = visual_js.clustering_figure(
+        result,
+        sample_labels=sample_labels,
+        group_labels=group_labels,
+        x_label=x_label,
+        y_label=y_label,
+        title=title,
+        subtitle=subtitle,
+    )
+    div_id = "quantify-cos-plot"
+    plot_html = figure.to_html(
+        full_html=False,
+        include_plotlyjs=include_plotlyjs,
+        div_id=div_id,
+        config={
+            "responsive": True,
+            "displaylogo": False,
+            "scrollZoom": True,
+        },
+    )
+    plot_html = visual_js.append_tree_hover_script(
+        plot_html,
+        trees_by_trace,
+        titles_by_trace,
+        div_id,
+    )
+    extra_script = visual_js.cluster_k_script(
+        result,
+        sample_labels=sample_labels_list,
+        group_labels=group_labels_list,
+        x_label=x_label,
+        y_label=y_label,
+        div_id=div_id,
+    )
+    page = visual_js.html_page(
+        page_title=title,
+        subtitle=subtitle,
+        plot_html=plot_html,
+        panel_html=visual_js.cluster_panel(result),
+        extra_script=extra_script,
+    )
+    output = Path(path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if include_plotlyjs == "directory":
+        visual_js.ensure_plotly_runtime(output.parent)
+    output.write_text(page, encoding="utf-8")
+    return output
+
+
+def write_permanova_html(
+    result: Mapping[str, Any],
+    path: str | Path,
+    *,
+    tree_payloads: Sequence[Any],
+    tree_titles: Sequence[Any] | None = None,
+    sample_labels: Sequence[Any] | None = None,
+    title: str = "PERMANOVA and PERMDISP",
+    subtitle: str = "",
+    x_label: str = "L / L_best",
+    y_label: str = "(D/N) / D_sat",
+    group_colors: Mapping[str, str] | None = None,
+    include_plotlyjs: str = "directory",
+) -> Path:
+    points = result.get("points")
+    if points is None or np.asarray(points).ndim != 2 or np.asarray(points).shape[1] != 2:
+        raise ValueError(
+            "write_permanova_html needs the two common objective-space "
+            "coordinates; pass features=[L/L_best, (D/N)/D_sat] and "
+            "standardize=False. No PCA/PCoA is performed."
+        )
+    n = len(result["groups"])
+    payloads = visual_js.checked_tree_payloads(tree_payloads, n)
+    titles = visual_js.checked_tree_titles(
+        tree_titles,
+        sample_labels if sample_labels is not None else result["ids"],
+        n,
+    )
+    trees_by_trace, titles_by_trace = visual_js.group_tree_maps(
+        result["groups"], payloads, titles
+    )
+
+    figure = visual_js.objective_space_figure(
+        points,
+        result["groups"],
+        ids=result["ids"],
+        sample_labels=sample_labels,
+        x_label=x_label,
+        y_label=y_label,
+        title=title,
+        subtitle=subtitle,
+        group_colors=group_colors,
+    )
+    visual_js.add_test_stats_annotation(figure, result)
+    group_values = visual_js.group_order(result["groups"])
+    # Map each group to the Plotly trace indices for its points and hull, so
+    # the browser does not have to search gd.data by name on every toggle.
+    group_trace_indices: dict[str, list[int]] = {
+        group: [] for group in group_values
+    }
+    for index, trace in enumerate(figure.data):
+        name = str(trace.name)
+        if name in group_trace_indices:
+            group_trace_indices[name].append(index)
+        elif name.endswith(" hull"):
+            group = name[: -len(" hull")]
+            if group in group_trace_indices:
+                group_trace_indices[group].append(index)
+    group_trace_indices = {
+        group: indices
+        for group, indices in group_trace_indices.items()
+        if indices
+    }
+    div_id = "quantify-cos-plot"
+    plot_html = figure.to_html(
+        full_html=False,
+        include_plotlyjs=include_plotlyjs,
+        div_id=div_id,
+        config={
+            "responsive": True,
+            "displaylogo": False,
+            "scrollZoom": True,
+        },
+    )
+    plot_html = visual_js.append_tree_hover_script(
+        plot_html,
+        trees_by_trace,
+        titles_by_trace,
+        div_id,
+    )
+    extra_script = visual_js.group_interaction_script(
+        result["groups"], group_trace_indices, div_id
+    )
+    page = visual_js.html_page(
+        page_title=title,
+        subtitle=subtitle,
+        plot_html=plot_html,
+        panel_html=visual_js.test_panel(result, group_colors),
+        extra_script=extra_script,
+    )
+    output = Path(path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if include_plotlyjs == "directory":
+        visual_js.ensure_plotly_runtime(output.parent)
+    output.write_text(page, encoding="utf-8")
+    return output
+
+
+def write_pareto_outputs(
+    front,
+    actual,
+    randoms,
+    mrand,
+    srand,
+    dest,
+    hover_trees=None,
+):
+    """Write the static and interactive 2D Pareto outputs."""
+    quantify.plot_all(
+        front,
+        actual,
+        randoms,
+        mrand,
+        srand,
+        dest,
+        hover_trees=hover_trees,
+    )
+    html_dest = Path(dest).with_suffix(".html")
+    visual_js.save_pareto_html(
+        front,
+        actual,
+        randoms,
+        mrand,
+        srand,
+        html_dest,
+        hover_trees=hover_trees,
+    )
+    return html_dest
+
+
+def run_clustering_analysis(
+    points,
+    batch_name,
+    output_dir,
+    timestamp,
+    *,
+    n_clusters=None,
+    k_range=None,
+    standardize=False,
+):
+    """Run the single-batch clustering workflow and write its HTML report."""
+    from ariadne_roots import quantify_cos
+
+    if len(points) < 3:
+        return (
+            "Clustering skipped: fewer than 3 valid common-objective "
+            "points."
+        )
+    features = [
+        [point["L_norm"], point["D_norm"]] for point in points
+    ]
+    if k_range is None:
+        k_range = (2, min(8, len(points) - 1))
+    result = quantify_cos.ward_cluster(
+        features,
+        n_clusters=n_clusters,
+        k_range=k_range,
+        standardize=standardize,
+    )
+    safe_batch = re.sub(r"[^A-Za-z0-9._-]+", "_", batch_name)
+    destination = (
+        Path(output_dir) / f"clustering_{safe_batch}_{timestamp}.html"
+    )
+    write_clustering_html(
+        result,
+        destination,
+        tree_payloads=[point["payload"] for point in points],
+        tree_titles=[
+            f"{point['sample']} · {point['batch']}"
+            for point in points
+        ],
+        sample_labels=[point["sample"] for point in points],
+        group_labels=[point["batch"] for point in points],
+        x_label="L / L_best",
+        y_label="(D/N) / D_sat",
+        title=f"Clustering — {batch_name}",
+        subtitle=(
+            "Ward clustering in the raw excess-over-best objective "
+            "space. Click a cluster to toggle it; double-click to "
+            "isolate. RSA hover; hold left click for 3×."
+        ),
+    )
+    return f"Clustering output: {destination.name}"
+
+
+def run_permanova_analysis(
+    points,
+    output_dir,
+    timestamp,
+    *,
+    permutations=999,
+    seed=42,
+    alpha=0.05,
+    pairwise=True,
+):
+    """Run the multi-batch PERMANOVA/PERMDISP workflow and write its report."""
+    from ariadne_roots import quantify_cos
+
+    groups = [point["batch"] for point in points]
+    if len(set(groups)) < 2:
+        return (
+            "PERMANOVA/PERMDISP skipped: fewer than two valid batches."
+        )
+    group_counts = {}
+    for group in groups:
+        group_counts[group] = group_counts.get(group, 0) + 1
+    if min(group_counts.values()) < 2:
+        return (
+            "PERMANOVA/PERMDISP skipped: each batch needs at least "
+            "two valid points."
+        )
+    features = [
+        [point["L_norm"], point["D_norm"]] for point in points
+    ]
+    sample_ids = [
+        f"{point['batch']} · {point['sample']}" for point in points
+    ]
+    result = quantify_cos.run_permanova_permdisp(
+        features,
+        groups,
+        ids=sample_ids,
+        metric="euclidean",
+        permutations=permutations,
+        seed=seed,
+        alpha=alpha,
+        standardize=False,
+        pairwise=pairwise,
+    )
+    destination = Path(output_dir) / f"permanova_{timestamp}.html"
+    write_permanova_html(
+        result,
+        destination,
+        tree_payloads=[point["payload"] for point in points],
+        tree_titles=[
+            f"{point['sample']} · {point['batch']}"
+            for point in points
+        ],
+        sample_labels=sample_ids,
+        title="PERMANOVA / PERMDISP — batches in the common objective space",
+        subtitle=(
+            "Euclidean distances on L/L_best and (D/N)/D_sat; "
+            "no PCA/PCoA. Click a batch to toggle it; double-click "
+            "to isolate. RSA hover; hold left click for 3×."
+        ),
+    )
+    return f"PERMANOVA/PERMDISP output: {destination.name}"
+
+
+def run_multivariate_analysis(
+    points,
+    batch_names,
+    output_dir,
+    timestamp,
+    *,
+    run_clustering=True,
+):
+    """Choose and run the clustering or PERMANOVA workflow."""
+    if not points:
+        return (
+            "No valid common-objective points were available for "
+            "clustering or PERMANOVA/PERMDISP."
+        )
+    if len(batch_names) == 1:
+        if not run_clustering:
+            return "Single batch: clustering analysis skipped."
+        batch_name = batch_names[0].strip() or "Batch 1"
+        return run_clustering_analysis(
+            points, batch_name, output_dir, timestamp
+        )
+    return run_permanova_analysis(points, output_dir, timestamp)

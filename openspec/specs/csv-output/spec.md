@@ -31,6 +31,17 @@ All numeric fields in the results dictionary SHALL be Python native types suitab
 - **THEN** each element in "LR angles", "LR lengths", "LR minimal lengths" is a Python `float`
 - **AND** no element is an instance of `numpy.floating` or `numpy.integer`
 
+### Requirement: Excess-over-Best CSV Coordinates
+
+The Pareto CSV SHALL retain absolute straightened costs and SHALL also expose the common-objective-space coordinates.
+
+#### Scenario: Absolute and ratio fields are present
+- **WHEN** `split_analysis_results()` processes 2D analysis results
+- **THEN** the Pareto report contains `Total root length (straightened)` and `Average travel distance (straightened)`
+- **AND** it also contains `Length_ratio` and `Distance_ratio`
+- **AND** `Length_ratio` equals `actual_length / L_best`
+- **AND** `Distance_ratio` equals `actual_travel / D_sat`
+
 ### Requirement: 3D Dimensionless Field Scaling Exclusion
 
 The scaling module SHALL exclude all 3D Pareto dimensionless fields from length-based scaling transformations.

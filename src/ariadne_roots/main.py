@@ -31,7 +31,14 @@ from datetime import datetime
 from networkx.readwrite import json_graph
 
 from ariadne_roots import quantify, config, scaling, pareto_functions as pf
-from ariadne_roots.analyze import analyze, split_analysis_results
+from ariadne_roots.analyze import (
+    REGION_CLASSIFICATION_FIELDS,
+    analyze,
+    classify_region,
+    run_multivariate_analysis,
+    split_analysis_results,
+    write_pareto_outputs,
+)
 
 UNIT_TO_CM = {
     "m": 100.0,
@@ -1126,8 +1133,8 @@ class AnalyzerUI(tk.Frame):
         self.length_scale_factor = 1.0
         self.length_scale_unit = "px"
 
-        self.n_samples = 5000
-        self.region_factor = 0.5
+        self.n_samples = 2000
+        self.region_factor = 1.0
         self.run_classification = True
         self.enable_3d_analysis = False
 
@@ -1815,130 +1822,6 @@ class AnalyzerUI(tk.Frame):
             )
         return result
 
-    def _ensure_plotly_runtime(self):
-        """Write plotly.min.js next to the generated multivariate HTML."""
-        destination = self.output_path / "plotly.min.js"
-        if destination.exists():
-            return
-        from plotly.offline import get_plotlyjs
-
-        destination.write_text(get_plotlyjs(), encoding="utf-8")
-
-    def _run_clustering_analysis(self, points, batch_name, timestamp):
-        from ariadne_roots import quantify_cos
-
-        if len(points) < 3:
-            return (
-                "Clustering skipped: fewer than 3 valid common-objective "
-                "points."
-            )
-        features = [
-            [point["L_norm"], point["D_norm"]] for point in points
-        ]
-        result = quantify_cos.ward_cluster(
-            features,
-            n_clusters=None,
-            k_range=(2, min(8, len(points) - 1)),
-            standardize=False,
-        )
-        self._ensure_plotly_runtime()
-        safe_batch = re.sub(r"[^A-Za-z0-9._-]+", "_", batch_name)
-        destination = (
-            self.output_path / f"clustering_{safe_batch}_{timestamp}.html"
-        )
-        quantify_cos.write_clustering_html(
-            result,
-            destination,
-            tree_payloads=[point["payload"] for point in points],
-            tree_titles=[
-                f"{point['sample']} · {point['batch']}"
-                for point in points
-            ],
-            sample_labels=[point["sample"] for point in points],
-            group_labels=[point["batch"] for point in points],
-            x_label="L / L_best",
-            y_label="(D/N) / D_sat",
-            title=f"Clustering — {batch_name}",
-            subtitle=(
-                "Ward clustering in the raw excess-over-best objective "
-                "space. Click a cluster to toggle it; double-click to "
-                "isolate. RSA hover; hold left click for 3×."
-            ),
-        )
-        return f"Clustering output: {destination.name}"
-
-    def _run_permanova_analysis(self, points, timestamp):
-        from ariadne_roots import quantify_cos
-
-        groups = [point["batch"] for point in points]
-        if len(set(groups)) < 2:
-            return (
-                "PERMANOVA/PERMDISP skipped: fewer than two valid batches."
-            )
-        group_counts = {}
-        for group in groups:
-            group_counts[group] = group_counts.get(group, 0) + 1
-        if min(group_counts.values()) < 2:
-            return (
-                "PERMANOVA/PERMDISP skipped: each batch needs at least "
-                "two valid points."
-            )
-        features = [
-            [point["L_norm"], point["D_norm"]] for point in points
-        ]
-        sample_ids = [
-            f"{point['batch']} · {point['sample']}" for point in points
-        ]
-        result = quantify_cos.run_permanova_permdisp(
-            features,
-            groups,
-            ids=sample_ids,
-            metric="euclidean",
-            permutations=999,
-            seed=42,
-            alpha=0.05,
-            standardize=False,
-            pairwise=True,
-        )
-        self._ensure_plotly_runtime()
-        destination = self.output_path / f"permanova_{timestamp}.html"
-        quantify_cos.write_permanova_html(
-            result,
-            destination,
-            tree_payloads=[point["payload"] for point in points],
-            tree_titles=[
-                f"{point['sample']} · {point['batch']}"
-                for point in points
-            ],
-            sample_labels=sample_ids,
-            title="PERMANOVA / PERMDISP — batches in the common objective space",
-            subtitle=(
-                "Euclidean distances on L/L_best and (D/N)/D_sat; "
-                "no PCA/PCoA. Click a batch to toggle it; double-click "
-                "to isolate. RSA hover; hold left click for 3×."
-            ),
-        )
-        return f"PERMANOVA/PERMDISP output: {destination.name}"
-
-    def _run_multivariate_analysis(self, batches, points, timestamp):
-        if not points:
-            return (
-                "No valid common-objective points were available for "
-                "clustering or PERMANOVA/PERMDISP."
-            )
-        if len(batches) == 1:
-            if not self.run_clustering_var.get():
-                return "Single batch: clustering analysis skipped."
-            batch_name = (
-                batches[0].get("resolved_name")
-                or batches[0]["name_var"].get().strip()
-                or "Batch 1"
-            )
-            return self._run_clustering_analysis(
-                points, batch_name, timestamp
-            )
-        return self._run_permanova_analysis(points, timestamp)
-
     def run_analysis(self):
         """Analyze every loaded batch with excess-over-best fronts."""
         batches = [batch for batch in self.batches if batch["paths"]]
@@ -2125,7 +2008,10 @@ class AnalyzerUI(tk.Frame):
                             min_length=min_length_pixels,
                             multiple_base_connections=multiple_base_connections,
                             phase_label="Computing excess-best front...",
-                            indeterminate=True,
+                            indeterminate=False,
+                            uses_progress=True,
+                            progress_kind="front",
+                            progress_arg="front_progress_callback",
                         )
                     except Exception:
                         logging.exception(
@@ -2140,7 +2026,7 @@ class AnalyzerUI(tk.Frame):
                     if self.run_classification:
                         try:
                             sampling_results = self._run_in_background(
-                                quantify.classify_region,
+                                classify_region,
                                 graph.to_undirected(),
                                 front,
                                 [
@@ -2166,7 +2052,7 @@ class AnalyzerUI(tk.Frame):
                             )
                             sampling_results = {
                                 field: None
-                                for field in quantify.REGION_CLASSIFICATION_FIELDS
+                                for field in REGION_CLASSIFICATION_FIELDS
                             }
                         results.update(sampling_results)
 
@@ -2272,7 +2158,7 @@ class AnalyzerUI(tk.Frame):
 
                     config.length_scale_factor = self.length_scale_factor
                     config.length_scale_unit = self.length_scale_unit
-                    quantify.plot_all(
+                    write_pareto_outputs(
                         front,
                         [
                             results["Total root length"],
@@ -2310,9 +2196,19 @@ class AnalyzerUI(tk.Frame):
             self.add_batch_button.config(state="normal")
 
         multivariate_note = ""
+        batch_names = [
+            batch.get("resolved_name")
+            or batch["name_var"].get().strip()
+            or f"Batch {index + 1}"
+            for index, batch in enumerate(batches)
+        ]
         try:
-            multivariate_note = self._run_multivariate_analysis(
-                batches, analysis_points, timestamp
+            multivariate_note = run_multivariate_analysis(
+                analysis_points,
+                batch_names,
+                self.output_path,
+                timestamp,
+                run_clustering=self.run_clustering_var.get(),
             )
         except Exception as error:
             logging.exception("Multivariate analysis failed")
@@ -2392,13 +2288,13 @@ class AnalyzerUI(tk.Frame):
         ).pack(pady=5)
 
         tk.Label(
-            scale_win, text="Classification samples (default 5000):"
+            scale_win, text="Classification samples (default 2000):"
         ).pack(pady=5)
         samples_entry = tk.Entry(scale_win)
         samples_entry.insert(0, str(self.n_samples))
         samples_entry.pack(pady=5)
 
-        tk.Label(scale_win, text="Region factor (default 0.5):").pack(pady=5)
+        tk.Label(scale_win, text="Region factor (default 1.0):").pack(pady=5)
         region_entry = tk.Entry(scale_win)
         region_entry.insert(0, str(self.region_factor))
         region_entry.pack(pady=5)
@@ -2494,8 +2390,8 @@ class AnalyzerUI(tk.Frame):
                 self.length_scale_factor = 1.0
                 self.length_scale_unit = "px"
                 self.enable_3d_analysis = False
-                self.n_samples = 5000
-                self.region_factor = 0.5
+                self.n_samples = 2000
+                self.region_factor = 1.0
                 self.run_classification = True
 
                 # Store in config module
@@ -2598,6 +2494,17 @@ class AnalyzerUI(tk.Frame):
 
         self.loading_win.update_idletasks()
 
+    def _update_front_progress(self, done, total, label):
+        """Update the progress bar during front generation."""
+        if not hasattr(self, "loading_win") or not self.loading_win.winfo_exists():
+            return
+
+        pct = int(round(100 * done / total)) if total else 100
+        self.loading_detail_label.config(text=f"Front generation: {label}")
+        self.loading_bar["value"] = pct
+        self.loading_pct_label.config(text=f"{pct}%")
+        self.loading_win.update_idletasks()
+
     def _finish_file_progress(self):
         """Mark the current file's progress as complete."""
         if not hasattr(self, "loading_win") or not self.loading_win.winfo_exists():
@@ -2620,13 +2527,16 @@ class AnalyzerUI(tk.Frame):
         )
 
     def _drain_progress_queue(self, progress_queue):
-        """Apply queued sampling progress updates on the Tk main thread."""
+        """Apply queued worker progress updates on the Tk main thread."""
         while True:
             try:
-                done, total, n_inside = progress_queue.get_nowait()
+                kind, values = progress_queue.get_nowait()
             except Empty:
                 break
-            self._update_sampling_progress(done, total, n_inside)
+            if kind == "front":
+                self._update_front_progress(*values)
+            else:
+                self._update_sampling_progress(*values)
 
     def _run_in_background(
         self,
@@ -2635,12 +2545,15 @@ class AnalyzerUI(tk.Frame):
         phase_label=None,
         indeterminate=False,
         uses_progress=False,
+        progress_kind="sampling",
+        progress_arg="progress_callback",
         **kwargs,
     ):
         """Run a CPU-heavy analysis function without blocking Tk.
 
         The worker thread must not touch Tk widgets. Progress callbacks are
-        placed on a queue and applied by the main thread while it pumps events.
+        placed on a queue, tagged by ``progress_kind``, and applied by the
+        main thread while it pumps events.
         """
         if self._loading_alive():
             if phase_label is not None:
@@ -2663,8 +2576,8 @@ class AnalyzerUI(tk.Frame):
         def worker():
             call_kwargs = dict(kwargs)
             if uses_progress:
-                call_kwargs["progress_callback"] = (
-                    lambda *values: progress_queue.put(values)
+                call_kwargs[progress_arg] = (
+                    lambda *values: progress_queue.put((progress_kind, values))
                 )
             try:
                 result["value"] = func(*args, **call_kwargs)
@@ -2812,7 +2725,10 @@ class AnalyzerUI(tk.Frame):
                         n_random=500,
                         tree_payloads=hover_trees,
                         phase_label="Computing Pareto front...",
-                        indeterminate=True,
+                        indeterminate=False,
+                        uses_progress=True,
+                        progress_kind="front",
+                        progress_arg="front_progress_callback",
                     )
                 )
             except Exception:
@@ -2833,7 +2749,7 @@ class AnalyzerUI(tk.Frame):
             if getattr(self, "run_classification", True):
                 try:
                     sampling_results = self._run_in_background(
-                        quantify.classify_region,
+                        classify_region,
                         graph.to_undirected(),
                         front,
                         [results["Total root length"], results["Travel distance"]],
@@ -2853,7 +2769,7 @@ class AnalyzerUI(tk.Frame):
                     )
                     sampling_results = {
                         field: None
-                        for field in quantify.REGION_CLASSIFICATION_FIELDS
+                        for field in REGION_CLASSIFICATION_FIELDS
                     }
                 results.update(sampling_results)
 
@@ -2923,7 +2839,7 @@ class AnalyzerUI(tk.Frame):
             self._finish_file_progress()
 
             # make pareto plot and save
-            quantify.plot_all(
+            write_pareto_outputs(
                 front,
                 [results["Total root length"], results["Travel distance"]],
                 randoms,

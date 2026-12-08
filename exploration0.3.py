@@ -40,7 +40,7 @@ import networkx as nx
 import numpy as np
 from scipy.stats import spearmanr
 
-from ariadne_roots import pareto_functions, quantify, quantify_cos
+from ariadne_roots import pareto_functions, quantify, quantify_cos, visual_js
 
 DEFAULT_GRAPH = (
     Path("tests")
@@ -969,7 +969,7 @@ def plot_normalized_objective_spaces_html(rows, dest):
         autosize=True,
     )
 
-    post_script = quantify._tree_hover_script(
+    post_script = visual_js.tree_hover_script(
         all_random_payloads,
         None,
         trees_trace_name="Random trees",
@@ -1481,7 +1481,7 @@ def plot_global_alpha_boxplot(
             autosize=True,
         )
 
-        post_script = quantify._tree_hover_script(
+        post_script = visual_js.tree_hover_script(
             payloads,
             None,
             trees_trace_name="Global alpha",
@@ -1999,7 +1999,7 @@ def plot_alpha_epsilon_radial(
         )
 
         post_script = [
-            quantify._tree_hover_script(
+            visual_js.tree_hover_script(
                 [row["payload"] for row in rows],
                 None,
                 trees_trace_name="Plants",
@@ -2776,7 +2776,7 @@ def _plot_front_metric_rows_html(
         f"{row['plant']}  alpha={row['alpha']:.6g}"
         for row in ordered_rows
     ]
-    post_script = quantify._tree_hover_script(
+    post_script = visual_js.tree_hover_script(
         [row["payload"] for row in ordered_rows],
         None,
         trees_trace_name="Front RSA",
@@ -3070,7 +3070,7 @@ def _plot_radiality_vs_centered_html(
         autosize=True,
     )
 
-    post_script = quantify._tree_hover_script(
+    post_script = visual_js.tree_hover_script(
         [row["payload"] for row in rows],
         None,
         trees_trace_name="Actual RSA",
@@ -3362,7 +3362,7 @@ def _plot_radiality_refined_nonmonotonic_rows_html(
         autosize=True,
     )
 
-    post_script = quantify._tree_hover_script(
+    post_script = visual_js.tree_hover_script(
         marker_payloads,
         None,
         trees_trace_name="Front RSA",
@@ -4279,7 +4279,7 @@ def _plot_excess_best_reoptimized_rows_html(
         autosize=True,
     )
 
-    post_script = quantify._tree_hover_script(
+    post_script = visual_js.tree_hover_script(
         [],
         None,
         trees_trace_name="Front RSA",
@@ -4437,7 +4437,7 @@ def _plot_actual_alpha_scatter_html(
         autosize=True,
     )
 
-    post_script = quantify._tree_hover_script(
+    post_script = visual_js.tree_hover_script(
         payloads,
         None,
         trees_trace_name="Actual RSA",
@@ -4719,7 +4719,7 @@ def _plot_excess_best_fronts_html(
         autosize=True,
     )
 
-    post_script = quantify._tree_hover_script(
+    post_script = visual_js.tree_hover_script(
         [],
         None,
         trees_trace_name="Front RSA",
@@ -4929,7 +4929,7 @@ def _plot_centered_radiality_vs_alphas_html(
             for summary in summaries
         ],
     }
-    post_script = quantify._tree_hover_script(
+    post_script = visual_js.tree_hover_script(
         [],
         None,
         trees_trace_name="Actual RSA",
@@ -5254,7 +5254,7 @@ def plot_clustering_3d_ramosity_html(
         standardize=False,
     )
 
-    palette = quantify_cos._palette(max(result.n_clusters, 1))
+    palette = visual_js.cluster_palette(max(result.n_clusters, 1))
     if len(palette) < result.n_clusters:
         palette = (palette * result.n_clusters)[: result.n_clusters]
 
@@ -5455,7 +5455,7 @@ def plot_clustering_3d_ramosity_html(
         autosize=True,
     )
 
-    post_script = quantify._tree_hover_script(
+    post_script = visual_js.tree_hover_script(
         [],
         None,
         trees_trace_name="",

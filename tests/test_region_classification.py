@@ -1,12 +1,56 @@
 """Tests for the UI-facing region classification wrapper."""
 
+import inspect
+import math
+
 import matplotlib
 import networkx as nx
 import numpy as np
 
 matplotlib.use("Agg")
 
-from ariadne_roots import quantify
+from ariadne_roots import analyze, quantify, visual_js
+
+
+def test_region_weight_is_quartic_kernel():
+    """Weights follow the smooth compact quartic kernel."""
+    assert quantify.region_weight(0.0) == 1.0
+    assert math.isclose(quantify.region_weight(0.5), 0.5625)
+    assert quantify.region_weight(1.0) == 0.0
+    assert quantify.region_weight(2.0) == 0.0
+
+
+def test_region_sampling_can_use_raw_cost():
+    """The research path can disable common-space normalization."""
+    G = nx.Graph()
+    G.add_node(0, pos=(0, 0))
+    G.add_node(1, pos=(0, 10))
+    G.add_edge(0, 1, weight=10)
+
+    result = quantify.estimate_rounds_for_region(
+        G,
+        n_samples=0,
+        plot=False,
+        show=False,
+        front={0.0: [10.0, 10.0]},
+        actual=(10.0, 10.0),
+        min_length=0,
+        normalized_cost=False,
+        verbose=False,
+    )
+
+    assert result["normalized_cost"] is False
+
+
+def test_region_defaults_are_2000_samples_and_radius_one():
+    """The UI and sampling API share the intended defaults."""
+    sampling = inspect.signature(quantify.estimate_rounds_for_region)
+    assert sampling.parameters["n_samples"].default == 2000
+    assert sampling.parameters["region_factor"].default == 1.0
+
+    wrapper = inspect.signature(analyze.classify_region)
+    assert wrapper.parameters["n_samples"].default == 2000
+    assert wrapper.parameters["region_factor"].default == 1.0
 
 
 def test_classify_region_maps_and_casts_fields(monkeypatch):
@@ -27,7 +71,7 @@ def test_classify_region_maps_and_casts_fields(monkeypatch):
         }
 
     monkeypatch.setattr(
-        quantify, "estimate_rounds_for_region", fake_estimate_rounds_for_region
+        analyze, "estimate_rounds_for_region", fake_estimate_rounds_for_region
     )
 
     G = nx.Graph()
@@ -42,7 +86,7 @@ def test_classify_region_maps_and_casts_fields(monkeypatch):
     def progress(done, total, n_inside):
         pass
 
-    result = quantify.classify_region(
+    result = analyze.classify_region(
         G,
         front,
         actual,
@@ -98,10 +142,10 @@ def test_classify_region_collects_trees_when_saving_html(monkeypatch):
         calls["html"] = (result, dest, kwargs)
 
     monkeypatch.setattr(
-        quantify, "estimate_rounds_for_region", fake_estimate_rounds_for_region
+        analyze, "estimate_rounds_for_region", fake_estimate_rounds_for_region
     )
     monkeypatch.setattr(
-        quantify, "save_sampling_html", fake_save_sampling_html
+        analyze, "save_sampling_html", fake_save_sampling_html
     )
 
     G = nx.Graph()
@@ -109,7 +153,7 @@ def test_classify_region_collects_trees_when_saving_html(monkeypatch):
     G.add_node(1, pos=(1, 0))
     G.add_edge(0, 1)
 
-    quantify.classify_region(
+    analyze.classify_region(
         G,
         {},
         (0.0, 0.0),
@@ -136,14 +180,14 @@ def test_classify_region_preserves_none_fields(monkeypatch):
         }
 
     monkeypatch.setattr(
-        quantify, "estimate_rounds_for_region", fake_estimate_rounds_for_region
+        analyze, "estimate_rounds_for_region", fake_estimate_rounds_for_region
     )
 
-    result = quantify.classify_region(
+    result = analyze.classify_region(
         nx.Graph(), {}, (0.0, 0.0), n_samples=1
     )
 
-    assert result == {field: None for field in quantify.REGION_CLASSIFICATION_FIELDS}
+    assert result == {field: None for field in analyze.REGION_CLASSIFICATION_FIELDS}
 
 
 def test_estimate_rounds_for_region_reuses_front_and_saves_svg(
@@ -289,7 +333,7 @@ def test_save_sampling_html_writes_interactive_plot(tmp_path):
     }
 
     html_path = tmp_path / "sampling.html"
-    quantify.save_sampling_html(
+    visual_js.save_sampling_html(
         result,
         html_path,
         scale_factor=1.0,
@@ -302,8 +346,7 @@ def test_save_sampling_html_writes_interactive_plot(tmp_path):
     assert "plotly.min.js" in text
     assert "<image" not in text
     assert '"xref":"paper"' in text or '"xref": "paper"' in text
-    assert "rsa-opt-marker" in text
-    assert "rect.cboutline" in text
+    assert "Optimization level" in text
     assert "rsa-hover-tree" in text
     assert 'const trees = [{"p":[[0,0],[0,10]]' in text
     assert 'const actualTree = {"p":[[0,0],[0,10]]' in text

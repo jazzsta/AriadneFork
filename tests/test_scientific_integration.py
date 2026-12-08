@@ -180,14 +180,14 @@ class ExpectedValues:
         Travel distance includes only tips:
         - Node 2: distance to base = 20
         - Node 3: distance to base = 10 + 10 = 20
-        - Total = 40
+        - Average = 20
         """
         edge_0_1 = 10.0
         edge_1_2 = 10.0
         edge_1_3 = 10.0  # sqrt((10-10)^2 + (10-0)^2) = 10
         return {
             "total_root_length": edge_0_1 + edge_1_2 + edge_1_3,  # 30.0
-            "travel_distance": 20.0 + 20.0,  # tips only: 40.0
+            "travel_distance": 20.0,  # mean of tip distances 20 and 20
         }
 
     @staticmethod
@@ -266,7 +266,7 @@ class TestCore2DParetoGraphCosts:
 
         Expected:
         - Total root length = 30 (same as with critical nodes)
-        - Travel distance = 10 + 20 + 30 = 60 (ALL non-base nodes contribute)
+        - Average travel distance = (10 + 20 + 30) / 3 = 20
         """
         G = simple_straight_line
 
@@ -276,10 +276,10 @@ class TestCore2DParetoGraphCosts:
         assert (
             abs(total_length - 30.0) < PRECISION
         ), f"Total root length mismatch: got {total_length}, expected 30.0"
-        # Without critical_nodes: nodes 1,2,3 contribute with distances 10,20,30
-        assert abs(travel_dist - 60.0) < PRECISION, (
-            f"Travel distance mismatch: got {travel_dist}, expected 60.0 "
-            "(all nodes: 10 + 20 + 30)"
+        # Without critical_nodes: nodes 1,2,3 have distances 10,20,30
+        assert abs(travel_dist - 20.0) < PRECISION, (
+            f"Travel distance mismatch: got {travel_dist}, expected 20.0 "
+            "(mean of 10, 20, 30)"
         )
 
     def test_y_branch_costs_with_critical_nodes(self, simple_y_branch):
@@ -292,7 +292,7 @@ class TestCore2DParetoGraphCosts:
 
         Expected:
         - Total root length = 30
-        - Travel distance = 20 + 20 = 40 (tips only: node 2 at dist 20, node 3 at dist 20)
+        - Average travel distance = (20 + 20) / 2 = 20
         """
         G = simple_y_branch
         expected = ExpectedValues.y_branch_with_critical_nodes()
@@ -314,7 +314,7 @@ class TestCore2DParetoGraphCosts:
 
         Expected:
         - Total root length = 30
-        - Travel distance = 10 + 20 + 20 = 50 (all non-base nodes contribute)
+        - Average travel distance = (10 + 20 + 20) / 3 = 16.6667
         """
         G = simple_y_branch
 
@@ -324,9 +324,9 @@ class TestCore2DParetoGraphCosts:
             abs(total_length - 30.0) < PRECISION
         ), f"Total root length mismatch: got {total_length}, expected 30.0"
         # Without critical_nodes: node 1 (dist 10), node 2 (dist 20), node 3 (dist 20)
-        assert abs(travel_dist - 50.0) < PRECISION, (
-            f"Travel distance mismatch: got {travel_dist}, expected 50.0 "
-            "(all nodes: 10 + 20 + 20)"
+        assert abs(travel_dist - 50.0 / 3.0) < PRECISION, (
+            f"Travel distance mismatch: got {travel_dist}, expected 16.6667 "
+            "(mean of 10, 20, 20)"
         )
 
     def test_critical_nodes_identification(self, simple_y_branch):
@@ -463,9 +463,10 @@ class TestCore3DParetoGraphCosts:
         )
 
     def test_3d_length_matches_2d(self, simple_y_branch):
-        """3D graph_costs should return same length as 2D version."""
+        """3D graph costs should match the 2D costs in their respective units."""
         G = simple_y_branch
         critical = get_critical_nodes(G)
+        n_tips = len(critical) - 1
 
         length_2d, dist_2d = graph_costs(G, critical_nodes=critical)
         length_3d, dist_3d, _ = graph_costs_3d_path_tortuosity(
@@ -476,8 +477,8 @@ class TestCore3DParetoGraphCosts:
             abs(length_2d - length_3d) < PRECISION
         ), f"3D length ({length_3d}) should match 2D length ({length_2d})"
         assert (
-            abs(dist_2d - dist_3d) < PRECISION
-        ), f"3D distance ({dist_3d}) should match 2D distance ({dist_2d})"
+            abs(dist_2d * n_tips - dist_3d) < PRECISION
+        ), f"3D cumulative travel ({dist_3d}) should equal 2D average × tips"
 
 
 class TestCore3DDistanceFromFront:
@@ -702,8 +703,10 @@ class TestFullPipeline3D:
         assert abs(total - 1.0) < 1e-9, f"Weights should sum to 1.0, got {total}"
 
     def test_2d_and_3d_length_match(self, simple_y_branch):
-        """2D and 3D pipelines should return same length and distance."""
+        """2D average travel times tips equals 3D cumulative travel."""
         G = simple_y_branch
+        critical = get_critical_nodes(G)
+        n_tips = len(critical) - 1
 
         results_2d, _, _ = pareto_calcs(G)
         results_3d, _, _ = pareto_calcs_3d_path_tortuosity(G)
@@ -714,6 +717,9 @@ class TestFullPipeline3D:
         ), "2D and 3D total root length should match"
 
         assert (
-            abs(results_2d["Travel distance"] - results_3d["Travel distance"])
+            abs(
+                results_2d["Travel distance"] * n_tips
+                - results_3d["Travel distance"]
+            )
             < PRECISION
-        ), "2D and 3D travel distance should match"
+        ), "3D cumulative travel should equal 2D average travel × tips"

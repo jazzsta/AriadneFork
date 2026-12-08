@@ -22,6 +22,18 @@ The Analyzer GUI SHALL provide visual feedback to users during the analysis proc
 - **THEN** the GUI event loop SHALL be allowed to process updates via `update_idletasks()`
 - **AND** the interface SHALL not appear frozen or unresponsive
 
+### Requirement: Determinate Front-Generation Progress
+
+The Analyzer GUI SHALL report percentage progress during 2D and 3D Pareto front generation.
+
+#### Scenario: 2D front progress
+- **WHEN** a 2D excess-over-best front is generated
+- **THEN** the loading window displays the current alpha value and a percentage based on completed alpha values
+
+#### Scenario: 3D front progress
+- **WHEN** a 3D path-tortuosity front is generated
+- **THEN** the loading window displays the current `(alpha, beta)` combination and a percentage based on completed valid combinations
+
 ### Requirement: Stable Layout During Analysis
 
 The Analyzer GUI layout SHALL remain stable when the file list display updates, preventing visual artifacts from widget position shifts.

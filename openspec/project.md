@@ -21,6 +21,9 @@ This is an active research tool developed for the Salk Harnessing Plants Initiat
   - numpy (numerical computations)
   - scipy (scientific algorithms)
   - matplotlib (visualization and GUI)
+  - pandas (tabular data)
+  - plotly (interactive reports)
+  - scikit-bio (PERMANOVA and PERMDISP)
 - **Dev Tools**:
   - pytest & pytest-cov (testing and coverage)
   - black (code formatting, 88 char line length)
@@ -47,8 +50,11 @@ This is an active research tool developed for the Salk Harnessing Plants Initiat
 - **Entry Point**: CLI tool via `ariadne-trace` command (defined in pyproject.toml scripts)
 - **Core Modules**:
   - `main.py`: GUI entry point
-  - `quantify.py`: Root trait calculations
-  - `pareto_functions.py`: Pareto optimality algorithms
+  - `analyze.py`: orchestration for single- and multi-RSA analysis workflows
+  - `quantify.py`: single-RSA root trait calculations
+  - `pareto_functions.py`: Pareto optimality and analytical tree generation
+  - `quantify_cos.py`: common-objective-space statistics (clustering, PERMANOVA, PERMDISP)
+  - `visual_js.py`: Plotly figures, HTML pages, hover panels, and JavaScript rendering
 - **Data Format**: JSON files for traced root data
 - **GUI Framework**: Matplotlib-based interactive GUI with custom keybindings
 
@@ -118,7 +124,7 @@ The project implements algorithms from published research:
 1. **Trace Mode**: Users manually trace roots by clicking to place nodes
 2. **Save**: Each traced root saved as JSON with plant ID
 3. **Analyze Mode**: Batch processing of JSON files to calculate all RSA traits
-4. **Output**: Three CSV reports (digitized RSA measurements, straightened Pareto analysis, and optional 3D Pareto analysis) plus Pareto optimality graphs
+4. **Output**: Three CSV reports (digitized RSA measurements, straightened Pareto analysis with absolute lengths and common-objective-space ratios, and optional 3D Pareto analysis) plus Pareto optimality graphs. The default region-classification run uses 2000 samples with radius 1.0.
 
 ## Important Constraints
 - **Research Code**: This is a work-in-progress research tool, provided as-is

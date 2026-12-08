@@ -28,6 +28,33 @@ def test_research_module_exposes_workflow_functions():
         assert callable(getattr(research, name))
 
 
+def test_research_sampling_uses_raw_cost_pipeline():
+    """Research sampling must not use the normalized production cost."""
+    import inspect
+
+    signature = inspect.signature(research.sample_region)
+    assert signature.parameters["normalized_cost"].default is False
+
+
+def test_research_semi_random_forces_raw_cost(monkeypatch):
+    """Research semi-random generation explicitly disables normalizers."""
+    captured = {}
+
+    def fake_semi_random(G, **kwargs):
+        captured.update(kwargs)
+        return None
+
+    monkeypatch.setattr(
+        research,
+        "pareto_steiner_fast_analytical_preserve_tips_semi_random",
+        fake_semi_random,
+    )
+
+    research._research_semi_random(object(), alpha=0.5)
+
+    assert captured["cost_function_factory"] is None
+
+
 def test_research_notebook_exists():
     """The Ariadne 0.3 research notebook is shipped with the project."""
     notebook = Path("Ariadne0.3_Exploration.ipynb")

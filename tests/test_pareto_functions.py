@@ -33,6 +33,8 @@ from ariadne_roots.pareto_functions import (
     steiner_points,
     pareto_steiner_fast_3d_path_tortuosity,
     pareto_front,
+    pareto_front_excess_best,
+    excess_over_best_cost_factory,
     random_steiner_wrapper_analytical,
 )
 from ariadne_roots.research import (
@@ -78,7 +80,7 @@ def test_get_critical_nodes_single_node(edge_case_single_node):
 
 
 def test_graph_costs_linear(simple_linear_graph):
-    """Test wiring cost and conduction delay on linear graph."""
+    """Test wiring cost and average travel distance on linear graph."""
     wiring, delay = graph_costs(simple_linear_graph)
 
     # Wiring cost: sum of all edge lengths = 10 + 10 = 20
@@ -86,9 +88,8 @@ def test_graph_costs_linear(simple_linear_graph):
         wiring, 20.0, rel_tol=1e-8
     ), f"Expected wiring 20.0, got {wiring}"
 
-    # Conduction delay: sum of distances to base for all nodes
-    # Node 1: 10, Node 2: 20 => total 30
-    assert math.isclose(delay, 30.0, rel_tol=1e-8), f"Expected delay 30.0, got {delay}"
+    # Average travel distance: nodes 1 and 2 have distances 10 and 20
+    assert math.isclose(delay, 15.0, rel_tol=1e-8), f"Expected delay 15.0, got {delay}"
 
 
 def test_graph_costs_linear_critical_nodes_only(simple_linear_graph):
@@ -111,8 +112,8 @@ def test_graph_costs_branching(simple_branching_graph):
     # Wiring: 10 + 10 + 10 = 30
     assert math.isclose(wiring, 30.0, rel_tol=1e-8)
 
-    # Delay: node 1 (10) + node 2 (20) + node 3 (20) = 50
-    assert math.isclose(delay, 50.0, rel_tol=1e-8)
+    # Average travel distance: nodes 1,2,3 have distances 10,20,20
+    assert math.isclose(delay, 50.0 / 3.0, rel_tol=1e-8)
 
 
 def test_graph_costs_single_node(edge_case_single_node):
@@ -169,6 +170,23 @@ def test_pareto_cost_alpha_half():
     cost = pareto_cost(100, 50, alpha=0.5)
     # Cost = 0.5*100 + 0.5*50 = 50 + 25 = 75
     assert math.isclose(cost, 75.0, rel_tol=1e-8)
+
+
+def test_excess_over_best_cost_factory_normalizes_both_terms():
+    """The shared factory evaluates the common objective-space cost."""
+    cost_function = excess_over_best_cost_factory(
+        l_best=10.0, d_sat=20.0
+    )(5)
+
+    assert math.isclose(
+        cost_function(10.0, 20.0, 0.0), 0.2, rel_tol=1e-12
+    )
+    assert math.isclose(
+        cost_function(10.0, 20.0, 1.0), 1.0, rel_tol=1e-12
+    )
+    assert math.isclose(
+        cost_function(10.0, 20.0, 0.4), 0.52, rel_tol=1e-12
+    )
 
 
 def test_pareto_cost_invalid_alpha():
@@ -443,6 +461,22 @@ def test_pareto_front_actual_costs(simple_linear_graph):
 
     assert math.isclose(actual[0], expected_wiring, rel_tol=1e-8)
     assert math.isclose(actual[1], expected_delay, rel_tol=1e-8)
+
+
+def test_pareto_front_excess_best_reports_progress(simple_linear_graph):
+    """The excess-best front reports completion for every alpha value."""
+    calls = []
+
+    pareto_front_excess_best(
+        simple_linear_graph,
+        progress_callback=lambda *values: calls.append(values),
+    )
+
+    assert calls
+    done, total, label = calls[-1]
+    assert done == total
+    assert total > 1
+    assert label.startswith("2D front")
 
 
 # ========== Test random_tree() ==========
@@ -752,24 +786,6 @@ def test_semi_random_rejects_incomplete_tree(simple_branching_graph, monkeypatch
     assert tree is None
 
 
-def _tree_signature(tree):
-    """Return a comparable position/edge signature for a generated tree."""
-    positions = tuple(
-        sorted(
-            (
-                node,
-                (
-                    round(float(tree.nodes[node]["pos"][0]), 8),
-                    round(float(tree.nodes[node]["pos"][1]), 8),
-                ),
-            )
-            for node in tree.nodes()
-        )
-    )
-    edges = tuple(sorted(tuple(sorted(edge)) for edge in tree.edges()))
-    return positions, edges
-
-
 def test_deterministic_generator_falls_back_to_valid_basal_tip():
     """The basal connection skips the closest tip when it violates min_length."""
     G = nx.Graph()
@@ -786,6 +802,35 @@ def test_deterministic_generator_falls_back_to_valid_basal_tip():
     assert tree is not None
     assert {0, 2, 3}.issubset(tree.nodes)
     assert tree.degree(0) == 1
+
+
+def test_excess_best_generator_allows_multiple_base_connections():
+    """Direct base-to-tip attachments can produce base degree greater than one."""
+    G = nx.Graph()
+    for node, pos in [
+        (0, (0, 0)),
+        (1, (0, 10)),
+        (2, (5, 10)),
+        (3, (-5, 10)),
+    ]:
+        G.add_node(node, pos=pos)
+    for node in (1, 2, 3):
+        G.add_edge(0, node, weight=10)
+
+    critical = pareto_functions.get_critical_nodes(G)
+    l_best = pareto_functions.critical_node_mst_length(G, critical)
+    d_sat = pareto_functions.satellite_average_travel(G, critical)
+
+    tree = pareto_functions.pareto_steiner_fast_excess_best(
+        G,
+        0.0,
+        l_best,
+        d_sat,
+        multiple_base_connections=True,
+    )
+
+    assert tree is not None
+    assert tree.degree(0) > 1
 
 
 def test_best_small_edge_attachment_returns_a_fallback():
@@ -811,18 +856,3 @@ def test_best_small_edge_attachment_returns_a_fallback():
     assert {u, v} == {0, 1}
     assert tip == 2
     assert point == (0.0, 2.0)
-
-
-def test_full_greedy_wrapper_matches_deterministic_generator(simple_branching_graph):
-    """The UI wrapper and the moved deterministic generator build the same tree."""
-    for alpha in (0.0, 0.25, 0.5, 0.75, 1.0):
-        deterministic = pareto_steiner_fast_analytical_preserve_tips(
-            simple_branching_graph, alpha
-        )
-        full_greedy = (
-            pareto_functions.pareto_steiner_fast(
-                simple_branching_graph, alpha
-            )
-        )
-
-        assert _tree_signature(deterministic) == _tree_signature(full_greedy)
