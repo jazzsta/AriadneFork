@@ -27,13 +27,14 @@ Ariadne 0.3.5 writes two CSV reports, plus an optional third report for 3D analy
 4. [2D Pareto Analysis](#2d-pareto-analysis)
 5. [Distance to the 2D Front](#distance-to-the-2d-front)
 6. [Tradeoff Metric](#tradeoff-metric)
-7. [Common Objective Space](#common-objective-space)
-8. [Clustering in the Common Objective Space](#clustering-in-the-common-objective-space)
-9. [PERMANOVA and PERMDISP](#permanova-and-permdisp)
-10. [3D Pareto Analysis](#3d-pareto-analysis)
-11. [Random Null Models](#random-null-models)
-12. [Region Classification](#region-classification)
-13. [References](#references)
+7. [Ramosity and Centered Ramosity](#ramosity-and-centered-ramosity)
+8. [Common Objective Space](#common-objective-space)
+9. [Clustering in the Common Objective Space](#clustering-in-the-common-objective-space)
+10. [PERMANOVA and PERMDISP](#permanova-and-permdisp)
+11. [3D Pareto Analysis](#3d-pareto-analysis)
+12. [Random Null Models](#random-null-models)
+13. [Region Classification](#region-classification)
+14. [References](#references)
 
 ---
 
@@ -151,6 +152,52 @@ Tradeoff       = Length_ratio / Distance_ratio
 The Steiner point is the front point with minimum total length; the Satellite point is the front point with minimum average travel distance. A high `Tradeoff` indicates that the root stays closer to the minimum-travel (Satellite) reference than to the minimum-length (Steiner) reference; a low value indicates the opposite.
 
 Implementation: `quantify.py`, function `calculate_tradeoff()`.
+
+---
+
+## Ramosity and Centered Ramosity
+
+Ramosity measures how much base-to-tip paths share edges. For tip `i`, let:
+
+- `P_i` be the set of edges on the base-to-tip path,
+- `p_i = Σ_{e ∈ P_i} length(e)` be the path length,
+- `c_e` be the capacity of edge `e`, i.e. the number of tip paths that use it,
+- `q_i = Σ_{e ∈ P_i} c_e · length(e)` be the capacity-weighted path length.
+
+The per-tip relative sharing overhead is `(q_i − p_i) / q_i`, and **Ramosity** is its tip-equalized mean:
+
+```text
+R = (1/N) Σ_i (q_i − p_i) / q_i
+  = 1 − (1/N) Σ_i p_i / q_i
+```
+
+A satellite-like tree has `c_e = 1` on every used edge, so `q_i = p_i` and `R = 0`. Shared branching increases `R`.
+
+**Centered Ramosity** uses the whole-tree totals:
+
+```text
+R_c = (T_total − L_total) / T_total
+    = 1 − L_total / T_total
+```
+
+where `L_total` is total root length and `T_total = Σ_i p_i` is cumulative base-to-tip travel over all tips. It is also `0` for a satellite-like tree and increases with shared branching.
+
+Both metrics are dimensionless. They are reported:
+
+- as `Ramosity` and `Centered Ramosity` for the digitized graph in `report_rsa_*.csv`;
+- as `Ramosity (straightened)` and `Centered Ramosity (straightened)` for the straightened graph in `report_pareto_*.csv`.
+
+They satisfy `0 ≤ R < 1` and `0 ≤ R_c < 1` for ordinary trees with positive path lengths; they are `NaN` when the corresponding denominator is zero. Neither metric is length-scaled.
+
+Centered Ramosity is related to the tradeoff metric. If `L_A` is the actual straightened length, `D_A` its average travel distance, and `N` its tip count, then:
+
+```text
+R_c,A = 1 − L_A / (N · D_A)
+```
+
+The tradeoff metric is the complement of `R_c,A`, normalized by the front's own corner ratio; it is a relative position metric, while Ramosity is an absolute geometric sharing measure.
+
+Implementation: `quantify.py`, functions `ramosity()` and `centered_ramosity()`.
 
 ---
 
@@ -391,6 +438,8 @@ Implementation: `quantify.py`, function `estimate_rounds_for_region()`; orchestr
 | Semi-random analytical generator | `pareto_functions.py` | `pareto_steiner_fast_analytical_preserve_tips_semi_random()` |
 | 2D distance to front | `quantify.py` | `distance_from_front()` |
 | 2D tradeoff | `quantify.py` | `calculate_tradeoff()` |
+| Ramosity | `quantify.py` | `ramosity()` |
+| Centered Ramosity | `quantify.py` | `centered_ramosity()` |
 | Common-space clustering | `quantify_cos.py` | `ClusterResult`, `ward_cluster()`, `silhouette_score()` |
 | PERMANOVA / PERMDISP | `quantify_cos.py` | `run_permanova_permdisp()` |
 | Multivariate HTML reports | `analyze.py` | `write_clustering_html()`, `write_permanova_html()` |

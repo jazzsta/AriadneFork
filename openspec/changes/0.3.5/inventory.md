@@ -26,6 +26,7 @@ The comparison baseline is Ariadne **0.3.1**. It reports absolute 2D Pareto cost
 - Default region radius 1.0.
 - Quartic sampling weight `(1 - d_norm²)²`.
 - Determinate 2D and 3D front-generation progress in the loading window.
+- Digitized `Ramosity`/`Centered Ramosity` and straightened variants documented in the CSV field reference.
 
 ### Architecture
 

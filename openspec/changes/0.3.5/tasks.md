@@ -40,6 +40,7 @@
 - [x] 6.2 Set the package version to 0.3.5 in `pyproject.toml` and `uv.lock`.
 - [x] 6.3 Update OpenSpec current specifications and project context.
 - [x] 6.4 Update documentation and asset links to 0.3.5.
+- [x] 6.5 Document digitized and straightened Ramosity fields in the CSV reference.
 
 ## 7. Verification
 

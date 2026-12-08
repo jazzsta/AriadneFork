@@ -344,6 +344,8 @@ These fields come directly from the digitized graph:
 - **Total minimal distance:** Sum of the primary-root base-to-tip straight-line distance and the straight-line distance from each lateral-root insertion to its tip
 - **Tortuosity (Material/Straight-Axis Ratio):** Summed digitized root-axis lengths (`PR length + Σ LR lengths`) divided by total minimal distance; this measures axis straightness, not the straightened `Total root length` divided by `Total minimal Distance`
 - **Convex Hull Area:** Area of the convex hull enclosing all root nodes
+- **Ramosity:** Tip-equalized mean relative sharing overhead of the digitized network, `R = (1/N) Σ (q_i - p_i) / q_i`, where `p_i` is the base-to-tip path length and `q_i` is the same path weighted by edge sharing. `R = 0` for a satellite-like tree with no shared edges and increases with shared branching. Dimensionless.
+- **Centered Ramosity:** `R_c = (T_total - L_total) / T_total = 1 - L_total / T_total`, where `L_total` is total root length and `T_total` is cumulative base-to-tip travel over all tips. `R_c = 0` for a satellite-like tree and increases with shared branching. Dimensionless.
 
 `LR count` and the lateral-root arrays include all root axes with an `LR_index`, including first-order and higher-order laterals.
 
@@ -366,6 +368,10 @@ These fields use the straightened RSA and the generated Pareto/random architectu
 - **Steiner_length / Steiner_distance:** Cost of the length-optimal architecture on the front
 - **Satellite_length / Satellite_distance:** Cost of the transport-optimal architecture on the front
 - **Length_ratio / Distance_ratio:** `actual_length / steiner_length` and `actual_distance / satellite_distance`
+- **Ramosity (straightened):** Ramosity computed on the straightened RSA, using the same tip-equalized sharing-overhead definition as the digitized `Ramosity`. Dimensionless.
+- **Centered Ramosity (straightened):** Centered Ramosity computed on the straightened RSA, `1 - L_total / T_total`. Dimensionless.
+
+`Ramosity`, `Centered Ramosity`, and their `(straightened)` counterparts are dimensionless and are not rescaled when length units are configured.
 
 ##### Region Classification Fields (Optional)
 

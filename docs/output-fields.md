@@ -100,6 +100,8 @@ The digitized total root length is also equal to `PR length + Σ LR lengths` whe
 | `Total minimal Distance` | Primary-root base-to-tip straight-line distance plus the sum of lateral-root insertion-to-tip straight-line distances | length | > 0 |
 | `Tortuosity` | Summed digitized root-axis lengths (`PR length + Σ LR lengths`) divided by `Total minimal Distance`; it measures axis straightness, not the straightened `Total root length` divided by `Total minimal Distance` | ratio | ≥ 1 |
 | `Convex Hull Area` | Area of the convex hull enclosing all root nodes | area | > 0 |
+| `Ramosity` | Tip-equalized mean relative sharing overhead of the digitized network: `(1/N) Σ (q_i - p_i) / q_i`, where `p_i` is the base-to-tip path length and `q_i` is the path length weighted by edge sharing; 0 for a satellite-like tree and increases with shared branching | ratio | 0 ≤ R ≤ 1, or NaN if undefined |
+| `Centered Ramosity` | `(T_total - L_total) / T_total = 1 - L_total / T_total`, where `L_total` is total root length and `T_total` is cumulative base-to-tip travel over all tips; 0 for a satellite-like tree and increases with shared branching | ratio | 0 ≤ R_c ≤ 1, or NaN if undefined |
 
 ---
 
@@ -145,8 +147,10 @@ These fields compare the actual root with the length-optimal and transport-optim
 | `Satellite_distance` | Average travel distance at the minimum-travel front point | length | > 0 |
 | `Length_ratio` | `actual_length / steiner_length` | ratio | > 0 |
 | `Distance_ratio` | `actual_distance / satellite_distance` | ratio | > 0 |
+| `Ramosity (straightened)` | Tip-equalized mean relative sharing overhead `(1/N) Σ (q_i - p_i) / q_i` on the straightened RSA; 0 for a satellite-like tree and increases with shared branching | ratio | 0 ≤ R ≤ 1, or NaN if undefined |
+| `Centered Ramosity (straightened)` | `(T_total - L_total) / T_total = 1 - L_total / T_total` on the straightened RSA; 0 for a satellite-like tree and increases with shared branching | ratio | 0 ≤ R_c ≤ 1, or NaN if undefined |
 
-A `Tradeoff` above 1 indicates that the actual straightened root is relatively closer to the minimum-travel (Satellite) reference than to the minimum-length (Steiner) reference; a value below 1 indicates the opposite. `Length_ratio`, `Distance_ratio`, and `Tradeoff` are dimensionless and are not rescaled when length units are configured.
+A `Tradeoff` above 1 indicates that the actual straightened root is relatively closer to the minimum-travel (Satellite) reference than to the minimum-length (Steiner) reference; a value below 1 indicates the opposite. `Length_ratio`, `Distance_ratio`, and `Tradeoff` are dimensionless and are not rescaled when length units are configured. `Ramosity (straightened)` and `Centered Ramosity (straightened)` are also dimensionless and are not rescaled.
 
 ### Region Classification Fields
 

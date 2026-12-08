@@ -32,6 +32,8 @@ from ariadne_roots.quantify import (
     calculate_tradeoff,
     calc_len_LRs_with_distances,
     find_lowermost_node_of_primary_root,
+    ramosity,
+    centered_ramosity,
 )
 from ariadne_roots.visual_js import (
     calculate_plot_buffer,
@@ -244,6 +246,22 @@ def test_calc_zones_no_lateral_roots(simple_linear_graph):
 
 
 # ========== Test calculate_convex_hull_area() ==========
+
+
+def test_ramosity_linear_tree_is_zero(simple_linear_graph):
+    """A tree with no shared branching has zero Ramosity."""
+    assert math.isclose(ramosity(simple_linear_graph), 0.0, abs_tol=1e-12)
+    assert math.isclose(
+        centered_ramosity(simple_linear_graph), 0.0, abs_tol=1e-12
+    )
+
+
+def test_ramosity_shared_branching(simple_branching_graph):
+    """Shared edges increase both Ramosity and Centered Ramosity."""
+    # Two 20-length tip paths share the 10-length base edge.
+    assert math.isclose(ramosity(simple_branching_graph), 1.0 / 3.0)
+    # L_total = 30, T_total = 40.
+    assert math.isclose(centered_ramosity(simple_branching_graph), 0.25)
 
 
 def test_convex_hull_area_triangle():
@@ -796,6 +814,10 @@ def test_split_analysis_results_separates_digitized_and_pareto_fields():
         "scaling distance to front": 1.1,
         "Length_ratio": 1.2,
         "Distance_ratio": 1.05,
+        "Ramosity": 0.3,
+        "Centered Ramosity": 0.2,
+        "Ramosity (straightened)": 0.4,
+        "Centered Ramosity (straightened)": 0.35,
     }
 
     rsa_results, pareto_results = split_analysis_results(results)
@@ -811,6 +833,10 @@ def test_split_analysis_results_separates_digitized_and_pareto_fields():
     assert pareto_results["Average travel distance (straightened)"] == 220.0
     assert pareto_results["alpha"] == 0.4
     assert pareto_results["Length_ratio"] == 1.2
+    assert rsa_results["Ramosity"] == 0.3
+    assert rsa_results["Centered Ramosity"] == 0.2
+    assert pareto_results["Ramosity (straightened)"] == 0.4
+    assert pareto_results["Centered Ramosity (straightened)"] == 0.35
     assert "Total root length" not in pareto_results
     assert "Travel distance" not in pareto_results
 
