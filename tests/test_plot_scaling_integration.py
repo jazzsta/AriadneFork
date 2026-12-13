@@ -151,14 +151,14 @@ class TestPlot2DScalingBehavior:
     """Tests for 2D plot excess-over-best ratio behavior."""
 
     def test_2d_plot_uses_excess_over_best_ratios(self):
-        """Verify plot_all displays L/L_best and (D/N)/D_sat."""
+        """Verify plot_all displays L/L_mst and (D/N)/D_sat."""
         import inspect
         from ariadne_roots import quantify
 
         source = inspect.getsource(quantify.plot_all)
 
-        assert "front_ratio_normalizers" in source
-        assert "L / L_best" in source
+        assert "l_mst" in source
+        assert "L / L_mst" in source
         assert "(D/N) / D_sat" in source
 
 
@@ -257,23 +257,26 @@ class TestPlotCSVConsistency:
     values would match what appears in the scaled CSV output.
     """
 
-    def test_2d_plot_ratios_match_front_normalizers(self, analysis_2d):
-        """Verify plot ratios use the front's best length and travel values."""
+    def test_2d_tradeoff_ratios_use_front_corners(self, analysis_2d):
+        """Tradeoff components use L_steiner and D_frontsat, not L_mst/D_sat."""
         results, front, randoms, _, _, _ = analysis_2d
 
-        l_best = min(costs[0] for costs in front.values())
-        d_sat = min(costs[1] for costs in front.values())
+        length_ratio = results["Total root length"] / results["L_steiner"]
+        distance_ratio = (
+            results["Travel distance"] / results["D_frontsat"]
+        )
 
-        actual_length_ratio = results["Total root length"] / l_best
-        actual_travel_ratio = results["Travel distance"] / d_sat
-
-        assert actual_length_ratio >= 1.0
-        assert actual_travel_ratio >= 1.0
-        assert actual_length_ratio == pytest.approx(
+        assert length_ratio >= 1.0
+        assert distance_ratio >= 1.0
+        assert length_ratio == pytest.approx(
             results["Length_ratio"], rel=1e-12
         )
-        assert actual_travel_ratio == pytest.approx(
+        assert distance_ratio == pytest.approx(
             results["Distance_ratio"], rel=1e-12
+        )
+        assert results["Tradeoff"] == pytest.approx(
+            results["Length_ratio"] / results["Distance_ratio"],
+            rel=1e-12,
         )
 
     def test_3d_scaled_results_should_match_expected_csv_values(

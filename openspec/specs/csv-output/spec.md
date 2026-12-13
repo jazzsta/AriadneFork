@@ -31,16 +31,26 @@ All numeric fields in the results dictionary SHALL be Python native types suitab
 - **THEN** each element in "LR angles", "LR lengths", "LR minimal lengths" is a Python `float`
 - **AND** no element is an instance of `numpy.floating` or `numpy.integer`
 
-### Requirement: Excess-over-Best CSV Coordinates
+### Requirement: Tradeoff and Common-Space CSV References
 
-The Pareto CSV SHALL retain absolute straightened costs and SHALL also expose the common-objective-space coordinates.
+The Pareto CSV SHALL retain absolute straightened costs, the tradeoff components, and the common-objective-space reference values. `calculate_tradeoff()` SHALL use only the front-resulting corners `L_steiner` and `D_frontsat`.
 
-#### Scenario: Absolute and ratio fields are present
+#### Scenario: Absolute costs and references are present
 - **WHEN** `split_analysis_results()` processes 2D analysis results
 - **THEN** the Pareto report contains `Total root length (straightened)` and `Average travel distance (straightened)`
-- **AND** it also contains `Length_ratio` and `Distance_ratio`
-- **AND** `Length_ratio` equals `actual_length / L_best`
-- **AND** `Distance_ratio` equals `actual_travel / D_sat`
+- **AND** it exposes `L_mst` and `D_sat` as common-space reference values
+- **AND** `L_mst` is the critical-node MST length
+- **AND** `D_sat` is the satellite tree’s mean direct base-to-tip distance
+- **AND** it exposes `L_steiner` and `D_frontsat` as tradeoff reference values
+- **AND** `L_steiner` is the minimum total length on the greedy front
+- **AND** `D_frontsat` is the minimum average travel on the greedy front
+
+#### Scenario: Tradeoff components use the front corners
+- **WHEN** `calculate_tradeoff()` is called
+- **THEN** `Length_ratio` equals `actual_length / L_steiner`
+- **AND** `Distance_ratio` equals `actual_distance / D_frontsat`
+- **AND** `Tradeoff` equals `Length_ratio / Distance_ratio`
+- **AND** `L_mst` and `D_sat` are not used by `calculate_tradeoff()`
 
 #### Scenario: Ramosity fields are present
 - **WHEN** `split_analysis_results()` processes 2D analysis results
@@ -69,4 +79,29 @@ Dimensionless fields are ratios and weights that have no length unit and should 
 - **GIVEN** results containing `beta_3d (random)`, `gamma_3d (random)`, `epsilon_3d (random)`, and related fields
 - **WHEN** `scale_results()` is called with a scale factor
 - **THEN** all random tree dimensionless fields retain their original values
+
+### Requirement: Wide Synthetic-Front CSV
+
+Ariadne SHALL write `report_infimum_<timestamp>.csv` when a non-empty overall infimum is available. The file SHALL have exactly one column per alpha in `DEFAULT_FRONT_ALPHAS` (120 columns) and SHALL NOT contain a header row.
+
+The first two rows SHALL contain the overall infimum length ratios and travel ratios. When at least two batches contribute fronts, each batch-wide common front SHALL follow as an additional pair of rows in batch order.
+
+#### Scenario: Single-batch layout
+- **GIVEN** one batch with a valid overall infimum
+- **WHEN** the synthetic-front CSV is written
+- **THEN** the file contains 2 rows and 120 columns
+- **AND** row 1 contains `L / L_mst` values
+- **AND** row 2 contains `(D/N) / D_sat` values
+
+#### Scenario: Three-batch layout
+- **GIVEN** three batches with common fronts
+- **WHEN** the synthetic-front CSV is written
+- **THEN** the file contains 8 rows and 120 columns
+- **AND** rows 1-2 are the overall infimum
+- **AND** rows 3-8 are the three batch fronts in batch order
+
+#### Scenario: Invalid front length is rejected
+- **GIVEN** a front with fewer or more than 120 points
+- **WHEN** the synthetic-front CSV is written
+- **THEN** the writer raises `ValueError`
 

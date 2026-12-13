@@ -11,6 +11,19 @@ DEFAULT_ALPHAS = np.concatenate([
 DEFAULT_ALPHAS = np.clip(DEFAULT_ALPHAS, 0.0, 1.0)
 
 
+def pareto_cost(total_root_length, average_travel_distance, alpha):
+    """Compute the legacy weighted Pareto cost using average travel distance.
+
+    This raw cost predates the common-space excess-over-best normalization and
+    is retained only for legacy comparisons.
+    """
+    assert 0 <= alpha <= 1
+
+    total_root_length *= alpha
+    average_travel_distance *= 1 - alpha
+    return total_root_length + average_travel_distance
+
+
 def steiner_points_fixed_spacing(p1, p2, spacing):
     """
     Given two points p1 and p2, return evenly spaced intermediate points

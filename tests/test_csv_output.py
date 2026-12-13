@@ -19,6 +19,8 @@ import pytest
 from networkx.readwrite import json_graph
 
 from ariadne_roots.analyze import analyze
+from ariadne_roots.analyze import write_infimum_csv
+from ariadne_roots.pareto_functions import DEFAULT_FRONT_ALPHAS
 
 
 _ANALYSIS_CACHE = {}
@@ -325,3 +327,62 @@ class TestMattPlatreData:
 
         # Alpha should be 0-1
         assert 0 <= results["alpha"] <= 1
+
+
+class TestInfimumFrontCSV:
+    """Tests for the wide synthetic infimum/common-front CSV."""
+
+    @staticmethod
+    def _front(offset=0.0):
+        return [
+            (1.0 + offset + index / 1000.0, 2.0 + offset - index / 1000.0)
+            for index in range(len(DEFAULT_FRONT_ALPHAS))
+        ]
+
+    def test_single_batch_writes_two_rows_of_120_columns(self, tmp_path):
+        destination = tmp_path / "report_infimum.csv"
+
+        write_infimum_csv(self._front(), None, destination)
+
+        with destination.open(newline="", encoding="utf-8") as handle:
+            rows = list(csv.reader(handle))
+        assert len(rows) == 2
+        assert all(len(row) == 120 for row in rows)
+        assert float(rows[0][0]) == pytest.approx(1.0)
+        assert float(rows[1][0]) == pytest.approx(2.0)
+
+    def test_three_batches_write_eight_rows_in_batch_order(self, tmp_path):
+        destination = tmp_path / "report_infimum.csv"
+        batch_fronts = {
+            "A": self._front(0.1),
+            "B": self._front(0.2),
+            "C": self._front(0.3),
+        }
+
+        write_infimum_csv(self._front(), batch_fronts, destination)
+
+        with destination.open(newline="", encoding="utf-8") as handle:
+            rows = list(csv.reader(handle))
+        assert len(rows) == 8
+        assert all(len(row) == 120 for row in rows)
+        assert float(rows[2][0]) == pytest.approx(1.1)
+        assert float(rows[4][0]) == pytest.approx(1.2)
+        assert float(rows[6][0]) == pytest.approx(1.3)
+
+    def test_front_with_wrong_length_is_rejected(self, tmp_path):
+        with pytest.raises(ValueError):
+            write_infimum_csv(
+                self._front()[:-1],
+                None,
+                tmp_path / "report_infimum.csv",
+            )
+
+    def test_front_with_non_finite_value_is_rejected(self, tmp_path):
+        front = self._front()
+        front[5] = (float("nan"), 1.0)
+        with pytest.raises(ValueError):
+            write_infimum_csv(
+                front,
+                None,
+                tmp_path / "report_infimum.csv",
+            )

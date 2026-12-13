@@ -1,15 +1,15 @@
-"""Comprehensive tests for pareto_functions.py module.
+"""Comprehensive tests for the Pareto analysis modules.
 
 Tests cover:
 - get_critical_nodes() - identifying root base and tips
 - graph_costs() - wiring cost and conduction delay computation
-- pareto_cost() - Pareto cost calculation
+- pareto_cost() - legacy Pareto cost calculation
 - pareto_cost_3d_path_tortuosity() - 3D Pareto cost with tortuosity
 - point_dist() - Euclidean distance
 - node_dist() - distance between graph nodes
 - k_nearest_neighbors() - nearest neighbor finding
 - satellite_tree() - satellite tree construction
-- pareto_front() - Pareto front computation
+- pareto_front() - raw research Pareto front computation
 - pareto_front_generic() - greedy and semi-random Pareto front computation
 - random_tree() - random tree generation
 - Helper functions (slope_vector, delta_point, steiner_points)
@@ -20,9 +20,11 @@ import math
 import networkx as nx
 
 from ariadne_roots.pareto_functions import (
+    DEFAULT_FRONT_ALPHAS,
     get_critical_nodes,
     graph_costs,
-    pareto_cost,
+    infimum_pareto_front,
+    normalize_pareto_front,
     pareto_cost_3d_path_tortuosity,
     point_dist,
     node_dist,
@@ -32,12 +34,13 @@ from ariadne_roots.pareto_functions import (
     delta_point,
     steiner_points,
     pareto_steiner_fast_3d_path_tortuosity,
-    pareto_front,
     pareto_front_excess_best,
     excess_over_best_cost_factory,
     random_steiner_wrapper_analytical,
 )
+from ariadne_roots.legacy import pareto_cost
 from ariadne_roots.research import (
+    pareto_front,
     pareto_steiner_fast,
     pareto_steiner_fast_analytical_preserve_tips,
     random_tree_costs as random_tree,
@@ -172,10 +175,58 @@ def test_pareto_cost_alpha_half():
     assert math.isclose(cost, 75.0, rel_tol=1e-8)
 
 
+def test_satellite_average_travel_is_direct_base_to_tip_mean(
+    simple_branching_graph,
+):
+    """D_sat is the true satellite tree, not the greedy front endpoint."""
+    G = simple_branching_graph
+    critical = get_critical_nodes(G)
+
+    expected = (
+        point_dist(G.nodes[0]["pos"], G.nodes[2]["pos"])
+        + point_dist(G.nodes[0]["pos"], G.nodes[3]["pos"])
+    ) / 2.0
+
+    assert pareto_functions.satellite_average_travel(
+        G, critical
+    ) == pytest.approx(expected)
+
+
+def test_satellite_total_travel_average_wrapper(simple_branching_graph):
+    """The average D_sat wrapper divides the total satellite travel."""
+    G = simple_branching_graph
+    critical = get_critical_nodes(G)
+    total = pareto_functions.satellite_total_travel(G, critical)
+    average = pareto_functions.satellite_average_travel(G, critical)
+
+    expected_total = (
+        point_dist(G.nodes[0]["pos"], G.nodes[2]["pos"])
+        + point_dist(G.nodes[0]["pos"], G.nodes[3]["pos"])
+    )
+    assert total == pytest.approx(expected_total)
+    assert average == pytest.approx(total / 2.0)
+
+
+def test_common_space_references_share_l_mst_and_d_sat(
+    simple_branching_graph,
+):
+    """L_mst and D_sat are computed from the same critical-node set."""
+    G = simple_branching_graph
+    critical = get_critical_nodes(G)
+    l_mst, d_sat = pareto_functions.common_space_references(G)
+
+    assert l_mst == pytest.approx(
+        pareto_functions.common_space_mst_length(G, critical)
+    )
+    assert d_sat == pytest.approx(
+        pareto_functions.satellite_average_travel(G, critical)
+    )
+
+
 def test_excess_over_best_cost_factory_normalizes_both_terms():
     """The shared factory evaluates the common objective-space cost."""
     cost_function = excess_over_best_cost_factory(
-        l_best=10.0, d_sat=20.0
+        l_mst=10.0, d_sat=20.0
     )(5)
 
     assert math.isclose(
@@ -818,13 +869,13 @@ def test_excess_best_generator_allows_multiple_base_connections():
         G.add_edge(0, node, weight=10)
 
     critical = pareto_functions.get_critical_nodes(G)
-    l_best = pareto_functions.critical_node_mst_length(G, critical)
+    l_mst = pareto_functions.critical_node_mst_length(G, critical)
     d_sat = pareto_functions.satellite_average_travel(G, critical)
 
     tree = pareto_functions.pareto_steiner_fast_excess_best(
         G,
         0.0,
-        l_best,
+        l_mst,
         d_sat,
         multiple_base_connections=True,
     )
@@ -856,3 +907,119 @@ def test_best_small_edge_attachment_returns_a_fallback():
     assert {u, v} == {0, 1}
     assert tip == 2
     assert point == (0.0, 2.0)
+
+
+# ========== Test common-space infimum fronts ==========
+
+
+def test_normalize_pareto_front_uses_l_mst_and_d_sat():
+    """Normalization uses the MST length and satellite travel references."""
+    front = {0.0: [2.0, 4.0], 0.5: [1.0, 8.0], 1.0: [4.0, 4.0]}
+
+    normalized = normalize_pareto_front(front, 2.0, 4.0)
+
+    assert normalized[0.0] == pytest.approx([1.0, 1.0])
+    assert normalized[0.5] == pytest.approx([0.5, 2.0])
+    assert normalized[1.0] == pytest.approx([2.0, 1.0])
+
+
+def test_normalize_pareto_front_rejects_invalid_references():
+    """L_mst and D_sat must be finite and positive."""
+    with pytest.raises(ValueError):
+        normalize_pareto_front({0.0: [1.0, 1.0]}, 0.0, 1.0)
+    with pytest.raises(ValueError):
+        normalize_pareto_front(
+            {0.0: [1.0, 1.0]}, 1.0, float("nan")
+        )
+
+
+def test_infimum_front_is_componentwise_minimum_at_each_alpha():
+    """The infimum mixes the shortest length and shortest travel per alpha."""
+    fronts = [
+        {0.0: [1.0, 1.5], 0.5: [1.5, 1.2], 1.0: [2.0, 1.0]},
+        {0.0: [1.2, 1.0], 0.5: [1.2, 1.5], 1.0: [1.0, 2.0]},
+    ]
+
+    points = infimum_pareto_front(fronts, alphas=[0.0, 0.5, 1.0])
+
+    assert points == [(1.0, 1.0), (1.2, 1.2), (1.0, 1.0)]
+
+
+def test_infimum_front_accepts_raw_absolute_costs():
+    """Raw (L, D/N) fronts are normalized before the minima are taken."""
+    fronts = [
+        {0.0: [10.0, 15.0], 0.5: [15.0, 12.0], 1.0: [20.0, 10.0]},
+        {0.0: [12.0, 10.0], 0.5: [12.0, 15.0], 1.0: [10.0, 20.0]},
+    ]
+
+    points = infimum_pareto_front(
+        fronts,
+        alphas=[0.0, 0.5, 1.0],
+        normalizers=[(10.0, 10.0), (10.0, 10.0)],
+    )
+
+    assert points == [(1.0, 1.0), (1.2, 1.2), (1.0, 1.0)]
+
+
+def test_infimum_front_uses_explicit_normalizers():
+    """Callers can supply the Steiner and Satellite corners per front."""
+    points = infimum_pareto_front(
+        [{0.0: [10.0, 20.0]}],
+        alphas=[0.0],
+        normalizers=[(10.0, 20.0)],
+    )
+
+    assert points == [(1.0, 1.0)]
+
+
+def test_infimum_front_carries_previous_alpha_and_fills_leading_gap():
+    """Missing alphas inherit the previous point; leading gaps use the first."""
+    fronts = [{0.5: [4.0, 3.0], 1.0: [1.0, 1.0]}]
+
+    points = infimum_pareto_front(fronts, alphas=[0.0, 0.5, 0.75, 1.0])
+
+    assert points == [
+        (4.0, 3.0),
+        (4.0, 3.0),
+        (4.0, 3.0),
+        (1.0, 1.0),
+    ]
+
+
+def test_infimum_front_has_one_point_for_every_default_alpha():
+    """The default alpha grid produces exactly 120 common-space points."""
+    fronts = [
+        {alpha: [1.0 + alpha, 2.0 - alpha] for alpha in DEFAULT_FRONT_ALPHAS},
+        {
+            alpha: [1.0 + 0.5 * alpha, 1.5 - 0.5 * alpha]
+            for alpha in DEFAULT_FRONT_ALPHAS
+        },
+    ]
+
+    points = infimum_pareto_front(fronts)
+
+    assert len(DEFAULT_FRONT_ALPHAS) == 120
+    assert len(points) == 120
+    assert all(len(point) == 2 for point in points)
+
+
+def test_infimum_front_merges_tiny_alpha_offsets_from_both_strategies():
+    """The ``alpha + 1e-9`` companion key belongs to the same alpha bucket."""
+    fronts = [
+        {
+            0.5: [2.0, 3.0],
+            0.5 + 1e-9: [1.0, 4.0],
+            1.0: [1.0, 1.0],
+        },
+    ]
+
+    points = infimum_pareto_front(fronts, alphas=[0.5])
+
+    assert points == [(1.0, 3.0)]
+
+
+def test_infimum_front_returns_empty_without_usable_points():
+    """Empty inputs and empty fronts do not invent a synthetic point."""
+    assert infimum_pareto_front([]) == []
+    assert infimum_pareto_front([{}]) == []
+    assert infimum_pareto_front([{0.0: [float("nan"), 1.0]}]) == []

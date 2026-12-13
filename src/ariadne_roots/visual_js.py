@@ -33,6 +33,122 @@ def group_order(groups: Sequence[Any]) -> list[str]:
     return list(dict.fromkeys(str(group) for group in groups))
 
 
+INFIMUM_FRONT_NAME = "Infimum front"
+
+
+def common_front_name(group: Any) -> str:
+    """Return the legend name for a batch-wide common front."""
+    return f"{group} common front"
+
+
+def format_alpha(value: Any) -> str:
+    """Format an alpha value for hover text, or ``NA`` when unavailable."""
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return "NA"
+    if not np.isfinite(numeric):
+        return "NA"
+    return f"{numeric:.4f}"
+
+
+def alpha_label_list(
+    alpha_labels: Sequence[Any] | None,
+    n: int,
+) -> list[str]:
+    """Return exactly ``n`` formatted alpha labels."""
+    if alpha_labels is None:
+        return ["NA"] * n
+    values = [format_alpha(value) for value in alpha_labels]
+    if len(values) != n:
+        raise ValueError("alpha_labels length must match the plotted points")
+    return values
+
+
+def _front_line_trace_specs(
+    infimum_front: Any | None = None,
+    common_fronts: Mapping[Any, Any] | None = None,
+    colors: Mapping[str, str] | None = None,
+    alphas: Sequence[Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Build Plotly traces for synthetic infimum/common fronts.
+
+    These traces summarize several RSAs, so they carry no RSA hover payload.
+    They do show every alpha as a visible marker and report the alpha value
+    together with the two costs in the native Plotly hover label.
+    """
+    specs: list[dict[str, Any]] = []
+
+    def add(points: Any, name: str, color: str, dash: str | None) -> None:
+        if points is None:
+            return
+        array = as_points(points)
+        if array.size == 0:
+            return
+        alpha_text = None
+        if alphas is not None:
+            alpha_text = [format_alpha(value) for value in alphas]
+            if len(alpha_text) != len(array):
+                raise ValueError(
+                    "alphas length must match the front point count"
+                )
+        if alpha_text is None:
+            customdata = [
+                [float(point[0]), float(point[1])]
+                for point in array
+            ]
+            hover_template = (
+                f"<b>{html.escape(name)}</b><br>"
+                "L / L_mst = %{customdata[0]:.4f}<br>"
+                "(D/N) / D_sat = %{customdata[1]:.4f}<extra></extra>"
+            )
+        else:
+            customdata = [
+                [
+                    alpha_text[index],
+                    float(point[0]),
+                    float(point[1]),
+                ]
+                for index, point in enumerate(array)
+            ]
+            hover_template = (
+                f"<b>{html.escape(name)}</b><br>"
+                "α = %{customdata[0]}<br>"
+                "L / L_mst = %{customdata[1]:.4f}<br>"
+                "(D/N) / D_sat = %{customdata[2]:.4f}<extra></extra>"
+            )
+        specs.append(
+            {
+                "type": "scatter",
+                "x": array[:, 0].tolist(),
+                "y": array[:, 1].tolist(),
+                "mode": "lines+markers",
+                "name": name,
+                "line": {
+                    "color": color,
+                    "width": 2.0 if dash is None else 1.8,
+                    **({} if dash is None else {"dash": dash}),
+                },
+                "marker": {
+                    "color": color,
+                    "size": 5,
+                    "opacity": 0.9,
+                    "line": {"color": "#ffffff", "width": 0.5},
+                },
+                "customdata": customdata,
+                "hovertemplate": hover_template,
+                "showlegend": True,
+            }
+        )
+
+    add(infimum_front, INFIMUM_FRONT_NAME, "#111111", None)
+    for group, points in (common_fronts or {}).items():
+        group_name = str(group)
+        color = (colors or {}).get(group_name, "#333333")
+        add(points, common_front_name(group_name), color, "dash")
+    return specs
+
+
 def ensure_plotly_runtime(destination: str | Path) -> Path:
     """Ensure ``plotly.min.js`` exists next to the generated HTML."""
     destination = Path(destination)
@@ -79,47 +195,29 @@ def calculate_plot_buffer(base_min, base_max, buffer_percent=0.20, min_buffer=1.
     return (base_min - buffer, base_max + buffer)
 
 
-def front_ratio_normalizers(front):
-    """Return ``(L_best, D_sat)`` for excess-over-best normalization.
-
-    The best values are the minima on the supplied front. Invalid or empty
-    fronts fall back to 1.0 so plotting remains defined.
-    """
-    lengths = [
-        float(costs[0])
-        for costs in front.values()
-        if len(costs) >= 2
-        and np.isfinite(costs[0])
-        and float(costs[0]) > 0
-    ]
-    travels = [
-        float(costs[1])
-        for costs in front.values()
-        if len(costs) >= 2
-        and np.isfinite(costs[1])
-        and float(costs[1]) > 0
-    ]
-    l_best = min(lengths) if lengths else 1.0
-    d_sat = min(travels) if travels else 1.0
-    return l_best, d_sat
-
-
 def save_pareto_html(
-    front, actual, randoms, mrand, srand, dest, hover_trees=None
+    front,
+    actual,
+    randoms,
+    mrand,
+    srand,
+    dest,
+    hover_trees=None,
+    *,
+    l_mst,
+    d_sat,
 ):  # pragma: no cover
     """Save an interactive Plotly HTML version of the 2D Pareto plot.
 
-    Costs are displayed as excess-over-best ratios, ``L / L_best`` and
+    Costs are displayed as common-space ratios, ``L / L_mst`` and
     ``(D/N) / D_sat``. ``hover_trees`` optionally supplies compact
     actual/random tree payloads for the hover panel.
     """
     import plotly.graph_objects as go
 
-    l_best, d_sat = front_ratio_normalizers(front)
-
     front_entries = sorted(
         [
-            (alpha, x / l_best, y / d_sat)
+            (alpha, x / l_mst, y / d_sat)
             for alpha, (x, y) in front.items()
         ],
         key=lambda entry: entry[1],
@@ -128,15 +226,15 @@ def save_pareto_html(
     front_y = [entry[2] for entry in front_entries]
     front_alpha = [float(entry[0]) for entry in front_entries]
 
-    random_points = [(x / l_best, y / d_sat) for x, y in randoms]
+    random_points = [(x / l_mst, y / d_sat) for x, y in randoms]
     random_x = [p[0] for p in random_points]
     random_y = [p[1] for p in random_points]
 
-    actual_x = actual[0] / l_best
+    actual_x = actual[0] / l_mst
     actual_y = actual[1] / d_sat
     front_x_max = max(front_x)
     front_y_max = max(front_y)
-    mrand_x = mrand / l_best if np.isfinite(mrand) else front_x_max
+    mrand_x = mrand / l_mst if np.isfinite(mrand) else front_x_max
     mrand_y = srand / d_sat if np.isfinite(srand) else front_y_max
 
     base_x_min = min(min(front_x), mrand_x)
@@ -160,7 +258,7 @@ def save_pareto_html(
             name="Random trees",
             marker=dict(symbol="cross", size=5, color="green", opacity=0.7),
             hovertemplate=(
-                "L / L_best: %{x:.4f}<br>"
+                "L / L_mst: %{x:.4f}<br>"
                 "(D/N) / D_sat: %{y:.4f}<extra></extra>"
             ),
         ))
@@ -179,7 +277,7 @@ def save_pareto_html(
             line=dict(color="black", width=1),
         ),
         hovertemplate=(
-            "L / L_best: %{x:.4f}<br>"
+            "L / L_mst: %{x:.4f}<br>"
             "(D/N) / D_sat: %{y:.4f}<br>"
             "Alpha: %{customdata:.4f}<extra></extra>"
         ),
@@ -197,7 +295,7 @@ def save_pareto_html(
             line=dict(width=2),
         ),
         hovertemplate=(
-            f"Actual tree<br>L / L_best: {actual_x:.4f}<br>"
+            f"Actual tree<br>L / L_mst: {actual_x:.4f}<br>"
             f"(D/N) / D_sat: {actual_y:.4f}<extra></extra>"
         ),
     ))
@@ -214,14 +312,14 @@ def save_pareto_html(
             line=dict(width=2),
         ),
         hovertemplate=(
-            f"Random centroid<br>L / L_best: {mrand_x:.4f}<br>"
+            f"Random centroid<br>L / L_mst: {mrand_x:.4f}<br>"
             f"(D/N) / D_sat: {mrand_y:.4f}<extra></extra>"
         ),
     ))
 
     fig.update_layout(
         title="Pareto front (excess over best)",
-        xaxis_title="L / L_best",
+        xaxis_title="L / L_mst",
         yaxis_title="(D/N) / D_sat",
         template="plotly_white",
         hovermode="closest",
@@ -806,7 +904,7 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=1.0,
                        unit=""):
     """Save an interactive Plotly HTML version of the region-sampling plot.
 
-    Costs are displayed as ``L / L_best`` and ``(D/N) / D_sat``.
+    Costs are displayed as ``L / L_mst`` and ``(D/N) / D_sat``.
     """
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
@@ -822,29 +920,31 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=1.0,
     actual_tree = result.get("actual_tree")
     colorscale = optimization_colorscale()
 
-    l_best = result.get("l_best")
+    l_mst = result.get("l_mst")
     d_sat = result.get("d_sat")
     if (
-        l_best is None
+        l_mst is None
         or d_sat is None
-        or not np.isfinite(l_best)
-        or l_best <= 0
+        or not np.isfinite(l_mst)
+        or l_mst <= 0
         or not np.isfinite(d_sat)
         or d_sat <= 0
     ):
-        l_best, d_sat = front_ratio_normalizers(front)
+        raise ValueError(
+            "sampling result must contain finite L_mst and D_sat references"
+        )
 
     front_points = sorted(front.values(), key=lambda p: p[0])
-    front_x = [p[0] / l_best for p in front_points]
+    front_x = [p[0] / l_mst for p in front_points]
     front_y = [p[1] / d_sat for p in front_points]
 
     theta = np.linspace(0, 2 * np.pi, 200)
-    ellipse_x = (actual[0] + radius_w * np.cos(theta)) / l_best
+    ellipse_x = (actual[0] + radius_w * np.cos(theta)) / l_mst
     ellipse_y = (actual[1] + radius_t * np.sin(theta)) / d_sat
-    actual_x = actual[0] / l_best
+    actual_x = actual[0] / l_mst
     actual_y = actual[1] / d_sat
 
-    x_label = "L / L_best"
+    x_label = "L / L_mst"
     y_label = "(D/N) / D_sat"
 
     fig = make_subplots(
@@ -870,20 +970,20 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=1.0,
         ),
         hovertemplate=(
             "Actual (straightened)<br>"
-            f"L / L_best: {actual_x:.4f}<br>"
+            f"L / L_mst: {actual_x:.4f}<br>"
             f"(D/N) / D_sat: {actual_y:.4f}<extra></extra>"
         ),
     ), row=1, col=1)
 
     if all_points:
-        xs = [p[0] / l_best for p in all_points]
+        xs = [p[0] / l_mst for p in all_points]
         ys = [p[1] / d_sat for p in all_points]
         rounds = [p[2] for p in all_points]
         alphas = [p[3] for p in all_points]
         inside = [p[4] for p in all_points]
         norm_rounds = [r / max(max_rounds, 1) for r in rounds]
         hover = [
-            f"L / L_best: {x:.4f}<br>(D/N) / D_sat: {y:.4f}<br>"
+            f"L / L_mst: {x:.4f}<br>(D/N) / D_sat: {y:.4f}<br>"
             f"Optimization rounds: {r}<br>Alpha: {a:.3f}<br>Inside: {i}"
             for x, y, r, a, i in zip(xs, ys, rounds, alphas, inside)
         ]
@@ -1055,19 +1155,31 @@ def cluster_grid(
     return grid_x, grid_y
 
 
-def nearest_grid(
-    centroids: np.ndarray,
+def nearest_label_grid(
+    points: np.ndarray,
+    labels: Sequence[int],
     grid_x: np.ndarray,
     grid_y: np.ndarray,
 ) -> np.ndarray:
+    """Assign each grid point the label of its nearest plotted RSA.
+
+    A nearest-centroid boundary can cross a point that Ward assigned to the
+    other cluster.  A nearest-labeled-point Voronoi guide cannot: every
+    plotted RSA is its own nearest neighbour and therefore lies in its own
+    region.  The guide is still not an exact Ward decision boundary.
+    """
     from scipy.spatial.distance import cdist
 
+    points = np.asarray(points, dtype=float)
+    labels_array = np.asarray(labels, dtype=int)
+    if len(points) != len(labels_array):
+        raise ValueError("points and labels have different lengths")
     mesh_x, mesh_y = np.meshgrid(grid_x, grid_y)
     grid_points = np.column_stack([mesh_x.ravel(), mesh_y.ravel()])
     nearest = cdist(
-        grid_points, centroids, metric="euclidean"
+        grid_points, points, metric="euclidean"
     ).argmin(axis=1)
-    return nearest.reshape(mesh_x.shape)
+    return labels_array[nearest].reshape(mesh_x.shape)
 
 
 def clustering_figure(
@@ -1075,13 +1187,16 @@ def clustering_figure(
     *,
     sample_labels: Sequence[Any] | None = None,
     group_labels: Sequence[Any] | None = None,
+    alpha_labels: Sequence[Any] | None = None,
     x_label: str = "x",
     y_label: str = "y",
     title: str = "Ward clusters",
     subtitle: str = "",
     colors: Sequence[str] | None = None,
+    infimum_front: Any | None = None,
+    front_alphas: Sequence[Any] | None = None,
 ) -> go.Figure:
-    """Plot clusters with Voronoi-like nearest-centroid frontiers."""
+    """Plot clusters with nearest-labeled-point Voronoi guides."""
     import plotly.graph_objects as go
 
     points = result.points
@@ -1095,6 +1210,7 @@ def clustering_figure(
         group_labels = [""] * n
     if len(sample_labels) != n or len(group_labels) != n:
         raise ValueError("label lengths do not match the points")
+    alpha_text = alpha_label_list(alpha_labels, n)
 
     palette = list(colors) if colors is not None else cluster_palette(
         max(result.n_clusters, 1)
@@ -1104,12 +1220,12 @@ def clustering_figure(
 
     figure = go.Figure()
 
-    # Voronoi-like frontiers: assign every grid point to the nearest
-    # cluster centroid.  This is exact for k-means and a useful
-    # nearest-centroid approximation for Ward clusters.
+    # Voronoi-like guide: assign every grid point to the label of its
+    # nearest plotted RSA.  This keeps every point inside its own region,
+    # unlike a nearest-centroid boundary, which can cross a Ward point.
     if result.n_clusters > 1 and len(result.centroids) > 1:
         grid_x, grid_y = cluster_grid(points)
-        nearest = nearest_grid(result.centroids, grid_x, grid_y)
+        nearest = nearest_label_grid(points, labels, grid_x, grid_y)
         level_end = max(0.5, float(result.n_clusters - 1.5))
         figure.add_trace(
             go.Contour(
@@ -1120,7 +1236,7 @@ def clustering_figure(
                     start=0.5,
                     end=level_end,
                     size=1,
-                    coloring="lines",
+                    coloring="none",
                     showlines=True,
                 ),
                 line=dict(
@@ -1129,7 +1245,7 @@ def clustering_figure(
                 ),
                 showscale=False,
                 hoverinfo="skip",
-                name="Voronoi-like frontiers",
+                name="Voronoi-like guide",
                 showlegend=False,
             )
         )
@@ -1146,6 +1262,7 @@ def clustering_figure(
             float(points[index, 0]),
             float(points[index, 1]),
             int(labels[index]) + 1,
+            alpha_text[index],
         ]
         for index in range(n)
     ]
@@ -1168,6 +1285,7 @@ def clustering_figure(
                 "<b>%{customdata[0]}</b><br>"
                 "cluster: %{customdata[4]}<br>"
                 "group: %{customdata[1]}<br>"
+                "α: %{customdata[5]}<br>"
                 + x_label
                 + ": %{customdata[2]:.4f}<br>"
                 + y_label
@@ -1209,6 +1327,12 @@ def clustering_figure(
                 hoverinfo="skip",
             )
         )
+
+    for trace_spec in _front_line_trace_specs(
+        infimum_front=infimum_front,
+        alphas=front_alphas,
+    ):
+        figure.add_trace(trace_spec)
 
     figure.update_layout(
         template="plotly_white",
@@ -1385,8 +1509,9 @@ def cluster_panel(result: Any) -> str:
         "Click a cluster name or its legend entry to toggle it on or off; "
         "double-click to isolate it. Selected k is the maximum finite "
         "silhouette. "
-        "The frontiers are nearest-centroid Voronoi boundaries; for Ward "
-        "they are a visual approximation of the hierarchical partition.</p>"
+        "The frontiers are nearest-labeled-RSA Voronoi guides. Ward clusters "
+        "do not define exact nearest-centroid regions, so use the lines as a "
+        "visual guide, not an exact hierarchical boundary.</p>"
         "</div>"
     )
 
@@ -1396,9 +1521,12 @@ def cluster_k_script(
     *,
     sample_labels: Sequence[Any],
     group_labels: Sequence[Any],
+    alpha_labels: Sequence[Any] | None = None,
     x_label: str,
     y_label: str,
     div_id: str,
+    infimum_front: Any | None = None,
+    front_alphas: Sequence[Any] | None = None,
 ) -> str:
     max_k = max(result.solutions) if result.solutions else result.n_clusters
     palette = cluster_palette(max_k)
@@ -1407,6 +1535,8 @@ def cluster_k_script(
 
     points = np.asarray(result.points, dtype=float)
     points_list = points.tolist()
+    n_points = len(points_list)
+    alpha_text = alpha_label_list(alpha_labels, n_points)
     point_x = [point[0] for point in points_list]
     point_y = [point[1] for point in points_list]
     grid_x, grid_y = cluster_grid(points)
@@ -1416,6 +1546,7 @@ def cluster_k_script(
         "<b>%{customdata[0]}</b><br>"
         "cluster: %{customdata[4]}<br>"
         "group: %{customdata[1]}<br>"
+        "α: %{customdata[5]}<br>"
         + x_label
         + ": %{customdata[2]:.4f}<br>"
         + y_label
@@ -1425,13 +1556,17 @@ def cluster_k_script(
     trace_data: dict[str, Any] = {}
     panel_data: dict[str, Any] = {}
     visibility_data: dict[str, Any] = {}
+    front_specs = _front_line_trace_specs(
+        infimum_front=infimum_front,
+        alphas=front_alphas,
+    )
     # Precompute everything that depends on k. Switching k in the browser is
     # then just Plotly.react() plus a couple of DOM assignments.
     for k, solution in sorted(result.solutions.items()):
-        nearest = nearest_grid(
-            solution["centroids"], grid_x, grid_y
-        )
         labels = np.asarray(solution["labels"], dtype=int).tolist()
+        nearest = nearest_label_grid(
+            points, labels, grid_x, grid_y
+        )
         centroids = np.asarray(
             solution["centroids"], dtype=float
         ).tolist()
@@ -1452,8 +1587,9 @@ def cluster_k_script(
                 point_x[index],
                 point_y[index],
                 labels[index] + 1,
+                alpha_text[index],
             ]
-            for index in range(len(points_list))
+            for index in range(n_points)
         ]
         point_trace = {
             "x": point_x,
@@ -1480,7 +1616,7 @@ def cluster_k_script(
                 "start": 0.5,
                 "end": max(0.5, k - 1.5),
                 "size": 1,
-                "coloring": "lines",
+                "coloring": "none",
                 "showlines": True,
             },
             "line": {
@@ -1489,7 +1625,7 @@ def cluster_k_script(
             },
             "showscale": False,
             "hoverinfo": "skip",
-            "name": "Voronoi-like frontiers",
+            "name": "Voronoi-like guide",
             "showlegend": False,
         }
         centroid_trace = {
@@ -1527,6 +1663,7 @@ def cluster_k_script(
             point_trace,
             centroid_trace,
             *legend_traces,
+            *front_specs,
         ]
 
         total = sum(counts)
@@ -1764,17 +1901,21 @@ def objective_space_figure(
     *,
     ids: Sequence[Any] | None = None,
     sample_labels: Sequence[Any] | None = None,
-    x_label: str = "L / L_best",
+    x_label: str = "L / L_mst",
     y_label: str = "(D/N) / D_sat",
     title: str = "Common objective space",
     subtitle: str = "",
     group_colors: Mapping[str, str] | None = None,
+    infimum_front: Any | None = None,
+    common_fronts: Mapping[Any, Any] | None = None,
+    front_alphas: Sequence[Any] | None = None,
 ) -> go.Figure:
     """Plot points directly in the excess-over-best objective space.
 
-    No PCA or PCoA is performed.  The x/y coordinates are the normalized
-    objective values themselves; Euclidean distances between these points
-    are the distances used by PERMANOVA and PERMDISP.
+    No PCA or PCoA is applied to the plotted coordinates.  The x/y
+    coordinates are the normalized objective values themselves; Euclidean
+    distances between these points are used directly by PERMANOVA, while
+    PERMDISP uses scikit-bio's internal PCoA ordination.
     """
     import plotly.graph_objects as go
     from scipy.spatial import ConvexHull
@@ -1783,7 +1924,7 @@ def objective_space_figure(
     if points.shape[1] != 2:
         raise ValueError(
             "the objective-space plot needs exactly two columns: "
-            "L/L_best and (D/N)/D_sat; no PCA is performed"
+            "L/L_mst and (D/N)/D_sat; no PCA is applied to the plot"
         )
     groups_array = np.asarray([str(group) for group in groups])
     n = len(groups_array)
@@ -1870,6 +2011,15 @@ def objective_space_figure(
             )
         )
 
+    front_specs = _front_line_trace_specs(
+        infimum_front=infimum_front,
+        common_fronts=common_fronts,
+        colors=colors,
+        alphas=front_alphas,
+    )
+    for trace_spec in front_specs:
+        figure.add_trace(trace_spec)
+
     figure.add_trace(
         go.Scatter(
             x=[1.0],
@@ -1887,8 +2037,13 @@ def objective_space_figure(
         )
     )
 
-    x_min, x_max = float(np.min(x)), float(np.max(x))
-    y_min, y_max = float(np.min(y)), float(np.max(y))
+    x_values = [float(value) for value in x]
+    y_values = [float(value) for value in y]
+    for trace_spec in front_specs:
+        x_values.extend(trace_spec["x"])
+        y_values.extend(trace_spec["y"])
+    x_min, x_max = min(x_values), max(x_values)
+    y_min, y_max = min(y_values), max(y_values)
     figure.update_layout(
         template="plotly_white",
         title=dict(

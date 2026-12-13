@@ -330,37 +330,21 @@ def steiner_points(p1, p2, npoints=10):
     return midpoints
 
 
-def pareto_cost(total_root_length, average_travel_distance, alpha):
-    """Compute the weighted Pareto cost using average travel distance.
-
-    alpha tells us how much to prioritize each objective. If it is 0, we only
-    care about average travel distance. If it is 1, we only care about wiring
-    cost.
-
-    total_root_length: the wiring cost (a.k.a. the material cost)
-    average_travel_distance: the average base-to-tip travel-distance cost
-    """
-    assert 0 <= alpha <= 1
-
-    total_root_length *= alpha
-    average_travel_distance *= 1 - alpha
-    cost = total_root_length + average_travel_distance
-    return cost
-
-
 def _pareto_cost_excess_over_best(
     total_root_length,
     total_travel_distance,
     alpha,
     *,
-    l_best=1.0,
+    l_mst=1.0,
     d_sat=1.0,
     n_tips=1,
 ):
-    """Internal weighted cost with each objective normalized by its best value.
+    """Internal weighted cost with each objective normalized by its reference.
 
-    Minimizes ``alpha * L / L_best + (1 - alpha) * D_avg / D_sat``, where
-    ``D_avg = total_travel_distance / n_tips``.
+    Minimizes ``alpha * L / L_mst + (1 - alpha) * D_avg / D_sat``, where
+    ``D_avg = total_travel_distance / n_tips``, ``L_mst`` is the critical-node
+    MST length, and ``D_sat`` is the mean direct base-to-tip distance of the
+    satellite tree.
 
     This callback is used by the analytical tip-preserving generator
     (``pareto_steiner_fast_analytical_preserve_tips_semi_random``). The
@@ -370,19 +354,19 @@ def _pareto_cost_excess_over_best(
     the same kind of candidate-tip cumulative travel; they differ only in
     ``n_tips``. Dividing that travel by ``n_tips`` expresses the candidate
     tip's contribution to the average; dividing by ``d_sat`` then normalizes
-    it to the satellite corner. ``n_tips`` is the active divisor: the number
-    of tips attached so far for the average strategy, or the final number of
-    tips for the cumulative strategy.
+    it to the satellite reference. ``n_tips`` is the active divisor: the
+    number of tips attached so far for the average strategy, or the final
+    number of tips for the cumulative strategy.
 
     The default normalizers are all 1.0, so the unparameterized function is
     also the raw cumulative cost ``alpha * L + (1 - alpha) * T``.
     """
     assert 0 <= alpha <= 1
-    assert l_best > 0
+    assert l_mst > 0
     assert d_sat > 0
     assert n_tips > 0
 
-    normalized_length = total_root_length / l_best
+    normalized_length = total_root_length / l_mst
     normalized_travel = total_travel_distance / (n_tips * d_sat)
     cost = alpha * normalized_length + (1 - alpha) * normalized_travel
     return cost
@@ -686,17 +670,17 @@ def best_small_edge_attachment(
     return best_action
 
 
-def excess_over_best_cost_factory(l_best, d_sat):
+def excess_over_best_cost_factory(l_mst, d_sat):
     """Return a per-step cost factory for the common objective space.
 
     The returned factory accepts the active travel divisor and produces a
     callable evaluating
-    ``alpha * L / L_best + (1 - alpha) * (T / divisor) / D_sat``.
+    ``alpha * L / L_mst + (1 - alpha) * (T / divisor) / D_sat``.
     """
     def factory(divisor):
         return partial(
             _pareto_cost_excess_over_best,
-            l_best=l_best,
+            l_mst=l_mst,
             d_sat=d_sat,
             n_tips=divisor,
         )
@@ -848,7 +832,7 @@ def pareto_steiner_fast_analytical_preserve_tips_semi_random(
             else:
                 step_cost_function = partial(
                     _pareto_cost_excess_over_best,
-                    l_best=1.0,
+                    l_mst=1.0,
                     d_sat=1.0,
                     n_tips=divisor,
                 )
@@ -1002,50 +986,28 @@ def pareto_steiner_fast_analytical_preserve_tips_semi_random(
     return H
 
 
-def pareto_steiner_fast(
-    G, alpha, strategy="average", multiple_base_connections=False, **kwargs
-):
-    """Run the semi-randomized analytical generator in fully greedy mode.
-
-    ``optimization_rounds`` is set to the total number of tips plus the base,
-    so every decision is greedy. ``strategy="average"`` divides travel by the
-    current number of attached tips; ``strategy="cumulative"`` divides it by
-    the final number of tips. In both cases ``alpha`` is passed through
-    unchanged. This is the UI's replacement for the separate deterministic
-    analytical implementation. With ``multiple_base_connections=True``, direct
-    base-to-tip attachments are available at every step.
-    """
-    return pareto_steiner_fast_analytical_preserve_tips_semi_random(
-        G,
-        alpha,
-        optimization_rounds=len(get_critical_nodes(G)),
-        strategy=strategy,
-        multiple_base_connections=multiple_base_connections,
-        **kwargs,
-    )
-
-
 def pareto_steiner_fast_excess_best(
-    G, alpha, l_best, d_sat, multiple_base_connections=False,
+    G, alpha, l_mst, d_sat, multiple_base_connections=False,
     strategy="cumulative", **kwargs
 ):
     """Greedy generator for the excess-over-best normalized objective.
 
-    It minimizes ``alpha * L / L_best + (1 - alpha) * D_avg / D_sat`` with the
-    raw input alpha. The normalization constants are supplied by the caller and
-    no alpha transformation is used. With ``multiple_base_connections=True``,
-    the base is available as an extra attachment point at every step. The
-    number of base children is not fixed, and each non-base attachment remains
-    binary.
+    It minimizes ``alpha * L / L_mst + (1 - alpha) * D_avg / D_sat`` with the
+    raw input alpha. ``L_mst`` is the critical-node MST length and ``D_sat``
+    is the satellite tree's mean direct base-to-tip distance. The normalization constants
+    are supplied by the caller and no alpha transformation is used. With
+    ``multiple_base_connections=True``, the base is available as an extra
+    attachment point at every step. The number of base children is not fixed,
+    and each non-base attachment remains binary.
 
     ``strategy="average"`` divides the candidate tip's cumulative travel by the
     number of tips attached so far. ``strategy="cumulative"`` divides it by the
     final number of tips (the previous default).
     """
     if (
-        not np.isfinite(l_best)
+        not np.isfinite(l_mst)
         or not np.isfinite(d_sat)
-        or l_best <= 0
+        or l_mst <= 0
         or d_sat <= 0
     ):
         return None
@@ -1056,7 +1018,7 @@ def pareto_steiner_fast_excess_best(
         alpha,
         optimization_rounds=len(critical_nodes),
         strategy=strategy,
-        cost_function_factory=excess_over_best_cost_factory(l_best, d_sat),
+        cost_function_factory=excess_over_best_cost_factory(l_mst, d_sat),
         multiple_base_connections=multiple_base_connections,
         **kwargs,
     )
@@ -1599,8 +1561,21 @@ def critical_node_mst_length(G, critical_nodes):
     )
 
 
-def satellite_average_travel(G, critical_nodes):
-    """Mean direct base-to-tip distance."""
+def common_space_mst_length(G, critical_nodes=None):
+    """Return ``L_mst``: the critical-node MST length."""
+    if critical_nodes is None:
+        critical_nodes = get_critical_nodes(G)
+    return critical_node_mst_length(G, critical_nodes)
+
+
+def satellite_total_travel(G, critical_nodes=None):
+    """Return the satellite tree's total direct base-to-tip distance.
+
+    The satellite tree connects every tip directly to the base, so its total
+    travel distance is the sum of the straight-line base-to-tip distances.
+    """
+    if critical_nodes is None:
+        critical_nodes = get_critical_nodes(G)
     tips = [
         node
         for node in critical_nodes
@@ -1609,12 +1584,34 @@ def satellite_average_travel(G, critical_nodes):
     if not tips:
         return float("nan")
     return float(
-        np.mean(
-            [
-                point_dist(G.nodes[0]["pos"], G.nodes[tip]["pos"])
-                for tip in tips
-            ]
+        sum(
+            point_dist(G.nodes[0]["pos"], G.nodes[tip]["pos"])
+            for tip in tips
         )
+    )
+
+
+def satellite_average_travel(G, critical_nodes=None):
+    """Return ``D_sat``: the satellite tree's mean direct base-to-tip distance."""
+    if critical_nodes is None:
+        critical_nodes = get_critical_nodes(G)
+    tips = [
+        node
+        for node in critical_nodes
+        if node != 0 and G.degree(node) == 1
+    ]
+    if not tips:
+        return float("nan")
+    return satellite_total_travel(G, tips) / len(tips)
+
+
+def common_space_references(G, critical_nodes=None):
+    """Return ``(L_mst, D_sat)`` for the common objective space."""
+    if critical_nodes is None:
+        critical_nodes = get_critical_nodes(G)
+    return (
+        common_space_mst_length(G, critical_nodes),
+        satellite_average_travel(G, critical_nodes),
     )
 
 
@@ -1657,8 +1654,7 @@ def pareto_front_excess_best(
     critical_nodes = get_critical_nodes(G)
     straight = straighten_tree(G)
     actual = graph_costs(straight, critical_nodes=critical_nodes)
-    l_best = critical_node_mst_length(G, critical_nodes)
-    d_sat = satellite_average_travel(G, critical_nodes)
+    l_mst, d_sat = common_space_references(G)
 
     # min_length == 0 can leave zero-length edges and coincident nodes in the
     # generated trees. Only (L, D_avg) is used below, and graph_costs sums
@@ -1671,7 +1667,7 @@ def pareto_front_excess_best(
             tree = pareto_steiner_fast_excess_best(
                 G,
                 alpha,
-                l_best,
+                l_mst,
                 d_sat,
                 min_length=min_length,
                 multiple_base_connections=multiple_base_connections,
@@ -1726,61 +1722,112 @@ def pareto_front_excess_best(
     return clean_pareto_front(front), actual
 
 
-def pareto_front(
-    G, tree_payloads=None, strategy="average", multiple_base_connections=False
-):
-    """Compute the Pareto front for wiring cost and average travel distance.
+def _front_alpha_index(alpha, alpha_values):
+    """Return the closest alpha-grid index, or None if outside tolerance."""
+    distances = np.abs(alpha_values - float(alpha))
+    index = int(np.argmin(distances))
+    if distances[index] <= 1e-6:
+        return index
+    return None
 
-    The front is computed with :func:`pareto_steiner_fast` for every alpha in
-    ``DEFAULT_FRONT_ALPHAS``, which adds 20 extra samples between 0 and 0.01 to
-    the standard ``DEFAULT_ALPHAS`` grid. Alpha controls the trade-off between
-    wiring cost and average travel distance per tip: lower alpha favours short
-    travel distance, while higher alpha favours short total root length.
-    ``strategy`` is passed through to the generator.
 
-    Args:
-        G (nx.Graph): The graph to compute the Pareto front for
-        tree_payloads: Optional mutable dict. When provided, it is filled with
-        compact geometry payloads keyed by the same alpha keys as ``front``
-        so HTML reports can draw a tree for each front point.
-        strategy: ``"average"`` or ``"cumulative"`` travel divisor.
-    Returns:
-        front (dict): A dictionary of edge lengths and average travel distances
-        for each alpha value on the front
-        actual (tuple): The actual total root length and average travel distance
-        of the original plant
+def normalize_pareto_front(front, l_mst, d_sat):
+    """Convert absolute 2D costs into common-space ratios.
+
+    ``front`` maps an alpha value to ``(L, D/N)``. ``l_mst`` is the
+    critical-node MST length and ``d_sat`` is the satellite tree's mean direct
+    base-to-tip distance. Both must be finite and positive.
+
+    Returns a new dictionary with ``(L / L_mst, (D/N) / D_sat)`` pairs. An
+    empty dictionary is returned when no front point can be normalized.
     """
-    for u, v in G.edges():
-        if 'weight' not in G[u][v]:
-            G[u][v]['weight'] = point_dist(G.nodes[u]['pos'], G.nodes[v]['pos'])
+    if not front:
+        return {}
 
-    critical_nodes = get_critical_nodes(G)
+    l_mst = float(l_mst)
+    d_sat = float(d_sat)
+    if not np.isfinite(l_mst) or l_mst <= 0:
+        raise ValueError("L_mst must be finite and positive")
+    if not np.isfinite(d_sat) or d_sat <= 0:
+        raise ValueError("D_sat must be finite and positive")
 
-    # Use straightened tree as the reference "actual" point
-    straight = straighten_tree(G)
-    actual = graph_costs(straight, critical_nodes=critical_nodes)
+    normalized = {}
+    for alpha, costs in front.items():
+        if costs is None or len(costs) < 2:
+            continue
+        length = float(costs[0])
+        travel = float(costs[1])
+        if not np.isfinite(length) or not np.isfinite(travel):
+            continue
+        normalized[alpha] = [length / l_mst, travel / d_sat]
+    return normalized
 
-    front = {}
 
-    serialize_tree = _tree_hover_payload if tree_payloads is not None else None
+def infimum_pareto_front(fronts, alphas=None, normalizers=None):
+    """Compute the alpha-wise componentwise infimum of several fronts.
 
-    def add_tree(key, tree):
-        if tree is None:
-            return
-        total_root_length, average_travel_distance = graph_costs(
-            tree, critical_nodes=critical_nodes
-        )
-        front[key] = [total_root_length, average_travel_distance]
-        if serialize_tree is not None:
-            tree_payloads[key] = serialize_tree(tree, None, None)
+    Each input front maps an alpha value to 2D costs. When ``normalizers`` is
+    supplied, it must contain one ``(L_mst, D_sat)`` pair per front and each
+    front is normalized with ``normalize_pareto_front``. When ``normalizers``
+    is omitted, the fronts are assumed to contain already-normalized
+    ``(L / L_mst, (D/N) / D_sat)`` coordinates.
 
-    for alpha in DEFAULT_FRONT_ALPHAS:
-        H = pareto_steiner_fast(
-            G, alpha, strategy=strategy, multiple_base_connections=multiple_base_connections
-        )
-        add_tree(alpha, H)
+    For every alpha in ``alphas``, the infimum uses the minimum length and
+    minimum travel among all supplied points generated at that alpha. If no
+    front contains that alpha, the previous non-empty alpha point is carried
+    forward. Leading alpha values without a point are filled with the first
+    available point.
 
-    return clean_pareto_front(front), actual
+    Returns a list of ``(length_ratio, travel_ratio)`` tuples aligned with
+    ``alphas``. It contains one point per requested alpha whenever at least one
+    front supplies a finite point, and is empty when no usable point exists.
+    """
+    front_list = list(fronts)
+    if not front_list:
+        return []
+
+    if normalizers is None:
+        normalized_fronts = front_list
+    else:
+        normalizer_list = list(normalizers)
+        if len(normalizer_list) != len(front_list):
+            raise ValueError(
+                "normalizers must contain one (L_mst, D_sat) pair per front"
+            )
+        normalized_fronts = [
+            normalize_pareto_front(front, l_mst, d_sat)
+            for front, (l_mst, d_sat) in zip(front_list, normalizer_list)
+        ]
+
+    alpha_values = np.asarray(
+        DEFAULT_FRONT_ALPHAS if alphas is None else alphas, dtype=float
+    )
+    if alpha_values.ndim != 1 or alpha_values.size == 0:
+        raise ValueError("alphas must be a non-empty one-dimensional sequence")
+
+    buckets = [[] for _ in range(alpha_values.size)]
+    for normalized in normalized_fronts:
+        for alpha, costs in normalized.items():
+            if not np.isfinite(costs[0]) or not np.isfinite(costs[1]):
+                continue
+            index = _front_alpha_index(alpha, alpha_values)
+            if index is not None:
+                buckets[index].append(costs)
+
+    result = [None] * alpha_values.size
+    previous = None
+    for index, bucket in enumerate(buckets):
+        if bucket:
+            previous = (
+                min(float(costs[0]) for costs in bucket),
+                min(float(costs[1]) for costs in bucket),
+            )
+        result[index] = previous
+
+    first = next((point for point in result if point is not None), None)
+    if first is None:
+        return []
+    return [first if point is None else point for point in result]
 
 
 def clean_pareto_front(front):
@@ -1835,7 +1882,7 @@ def random_steiner_wrapper_analytical(
     optimization_rounds=0,
     min_length=None,
     multiple_base_connections=False,
-    l_best=None,
+    l_mst=None,
     d_sat=None,
 ):
     """Random baseline using the analytical tip-preserving Steiner generator.
@@ -1846,20 +1893,20 @@ def random_steiner_wrapper_analytical(
     average base-to-tip path length. With ``multiple_base_connections=True``,
     direct base-to-tip attachments are available at every step.
 
-    When ``l_best`` and ``d_sat`` are supplied, the semi-random generator
+    When ``l_mst`` and ``d_sat`` are supplied, the semi-random generator
     evaluates candidates in the normalized common objective space.
     """
     cost_function_factory = None
     if (
-        l_best is not None
+        l_mst is not None
         and d_sat is not None
-        and np.isfinite(l_best)
+        and np.isfinite(l_mst)
         and np.isfinite(d_sat)
-        and l_best > 0
+        and l_mst > 0
         and d_sat > 0
     ):
         cost_function_factory = excess_over_best_cost_factory(
-            l_best, d_sat
+            l_mst, d_sat
         )
 
     costs, trees = [], []

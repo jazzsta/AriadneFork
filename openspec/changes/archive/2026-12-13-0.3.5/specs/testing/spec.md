@@ -6,7 +6,7 @@ The test suite SHALL cover the common-space production and research paths.
 
 #### Scenario: Normalized cost factory
 - **WHEN** `excess_over_best_cost_factory()` is evaluated
-- **THEN** the wiring and travel terms are normalized by `L_best` and `D_sat`
+- **THEN** the wiring and travel terms are normalized by `L_mst` and `D_sat`
 - **AND** the active travel divisor is respected
 
 #### Scenario: Sampling defaults and kernel

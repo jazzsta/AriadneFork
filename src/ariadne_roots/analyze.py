@@ -17,6 +17,7 @@ remains in ``visual_js``.
 from __future__ import annotations
 
 import copy
+import csv
 import logging
 import re
 from pathlib import Path
@@ -28,7 +29,9 @@ from scipy.spatial import ConvexHull
 
 from ariadne_roots import quantify, visual_js
 from ariadne_roots.pareto_functions import (
+    DEFAULT_FRONT_ALPHAS,
     _tree_hover_payload,
+    common_space_references,
     get_critical_nodes,
     graph_costs,
     pareto_front_3d_path_tortuosity,
@@ -111,6 +114,10 @@ PARETO_ANALYSIS_FIELDS = (
     "alpha (random)",
     "scaling (random)",
     "Tradeoff",
+    "L_mst",
+    "D_sat",
+    "L_steiner",
+    "D_frontsat",
     "Steiner_length",
     "Steiner_distance",
     "Satellite_length",
@@ -203,19 +210,12 @@ def pareto_calcs(
             if alpha in front_tree_payloads
         ]
     mactual, sactual = actual
-    n_tips = len(get_critical_nodes(H_pareto)) - 1
-    l_best = (
-        min(costs[0] for costs in front.values())
-        if front
-        else 1.0
-    )
-    d_sat = (
-        min(costs[1] for costs in front.values())
-        if front
-        else 1.0
-    )
+    critical_nodes = get_critical_nodes(H_pareto)
+    n_tips = len(critical_nodes) - 1
+    l_mst, d_sat = common_space_references(H_pareto, critical_nodes)
 
-    # Calculate tradeoff metrics
+    # calculate_tradeoff uses only the greedy front corners. L_mst and D_sat
+    # remain the common-space references for plots, sampling, and infimums.
     tradeoff_info = calculate_tradeoff(front, actual)
 
     plant_alpha, plant_scaling = distance_from_front(front, actual)
@@ -226,7 +226,7 @@ def pareto_calcs(
         optimization_rounds=0,
         min_length=min_length,
         multiple_base_connections=multiple_base_connections,
-        l_best=l_best,
+        l_mst=l_mst,
         d_sat=d_sat,
     )
 
@@ -262,6 +262,8 @@ def pareto_calcs(
         "Travel distance (random)": srand,
         "alpha (random)": float(rand_alpha),
         "scaling (random)": float(rand_scaling),
+        "L_mst": float(l_mst),
+        "D_sat": float(d_sat),
         "Ramosity (straightened)": float(
             ramosity(straight)
         ),
@@ -626,8 +628,10 @@ def classify_region(
     Returns:
         dict with the six region-classification CSV fields.
     """
+    H_undirected = H.to_undirected()
+    l_mst, d_sat = common_space_references(H_undirected)
     sampling = estimate_rounds_for_region(
-        H.to_undirected(),
+        H_undirected,
         n_samples=n_samples,
         region_factor=region_factor,
         plot=save_path is not None,
@@ -642,6 +646,8 @@ def classify_region(
         min_length=min_length,
         multiple_base_connections=multiple_base_connections,
         normalized_cost=normalized_cost,
+        l_mst=l_mst,
+        d_sat=d_sat,
     )
 
     if save_html_path is not None:
@@ -674,12 +680,17 @@ def write_clustering_html(
     tree_titles: Sequence[Any] | None = None,
     sample_labels: Sequence[Any] | None = None,
     group_labels: Sequence[Any] | None = None,
+    alpha_labels: Sequence[Any] | None = None,
     x_label: str = "x",
     y_label: str = "y",
     title: str = "Ward clusters",
     subtitle: str = "",
     include_plotlyjs: str = "directory",
+    infimum_front: Any | None = None,
+    front_alphas: Sequence[Any] | None = None,
 ) -> Path:
+    if front_alphas is None:
+        front_alphas = DEFAULT_FRONT_ALPHAS
     n = len(result.points)
     payloads = visual_js.checked_tree_payloads(tree_payloads, n)
     titles = visual_js.checked_tree_titles(tree_titles, sample_labels, n)
@@ -700,10 +711,13 @@ def write_clustering_html(
         result,
         sample_labels=sample_labels,
         group_labels=group_labels,
+        alpha_labels=alpha_labels,
         x_label=x_label,
         y_label=y_label,
         title=title,
         subtitle=subtitle,
+        infimum_front=infimum_front,
+        front_alphas=front_alphas,
     )
     div_id = "quantify-cos-plot"
     plot_html = figure.to_html(
@@ -726,9 +740,12 @@ def write_clustering_html(
         result,
         sample_labels=sample_labels_list,
         group_labels=group_labels_list,
+        alpha_labels=alpha_labels,
         x_label=x_label,
         y_label=y_label,
         div_id=div_id,
+        infimum_front=infimum_front,
+        front_alphas=front_alphas,
     )
     page = visual_js.html_page(
         page_title=title,
@@ -754,17 +771,22 @@ def write_permanova_html(
     sample_labels: Sequence[Any] | None = None,
     title: str = "PERMANOVA and PERMDISP",
     subtitle: str = "",
-    x_label: str = "L / L_best",
+    x_label: str = "L / L_mst",
     y_label: str = "(D/N) / D_sat",
     group_colors: Mapping[str, str] | None = None,
     include_plotlyjs: str = "directory",
+    infimum_front: Any | None = None,
+    common_fronts: Mapping[str, Any] | None = None,
+    front_alphas: Sequence[Any] | None = None,
 ) -> Path:
+    if front_alphas is None:
+        front_alphas = DEFAULT_FRONT_ALPHAS
     points = result.get("points")
     if points is None or np.asarray(points).ndim != 2 or np.asarray(points).shape[1] != 2:
         raise ValueError(
             "write_permanova_html needs the two common objective-space "
-            "coordinates; pass features=[L/L_best, (D/N)/D_sat] and "
-            "standardize=False. No PCA/PCoA is performed."
+            "coordinates; pass features=[L/L_mst, (D/N)/D_sat] and "
+            "standardize=False. No PCA/PCoA is applied to the plot."
         )
     n = len(result["groups"])
     payloads = visual_js.checked_tree_payloads(tree_payloads, n)
@@ -787,6 +809,9 @@ def write_permanova_html(
         title=title,
         subtitle=subtitle,
         group_colors=group_colors,
+        infimum_front=infimum_front,
+        common_fronts=common_fronts,
+        front_alphas=front_alphas,
     )
     visual_js.add_test_stats_annotation(figure, result)
     group_values = visual_js.group_order(result["groups"])
@@ -851,6 +876,9 @@ def write_pareto_outputs(
     srand,
     dest,
     hover_trees=None,
+    *,
+    l_mst,
+    d_sat,
 ):
     """Write the static and interactive 2D Pareto outputs."""
     quantify.plot_all(
@@ -861,6 +889,8 @@ def write_pareto_outputs(
         srand,
         dest,
         hover_trees=hover_trees,
+        l_mst=l_mst,
+        d_sat=d_sat,
     )
     html_dest = Path(dest).with_suffix(".html")
     visual_js.save_pareto_html(
@@ -871,8 +901,61 @@ def write_pareto_outputs(
         srand,
         html_dest,
         hover_trees=hover_trees,
+        l_mst=l_mst,
+        d_sat=d_sat,
     )
     return html_dest
+
+
+def write_infimum_csv(
+    overall_front: Sequence[Any],
+    batch_fronts: Mapping[str, Sequence[Any]] | None,
+    path: str | Path,
+    *,
+    alphas: Sequence[float] | None = None,
+) -> Path:
+    """Write the synthetic infimum/common fronts as a wide CSV.
+
+    The file has one column per alpha value. The first pair of rows is the
+    overall infimum front (length ratios, then travel ratios). When several
+    batches are supplied, each batch-wide common front follows as another
+    pair of rows in batch order. A single batch therefore writes two rows;
+    three batches write eight rows.
+    """
+    alpha_values = np.asarray(
+        DEFAULT_FRONT_ALPHAS if alphas is None else alphas, dtype=float
+    )
+    if alpha_values.ndim != 1 or alpha_values.size == 0:
+        raise ValueError("alphas must be a non-empty one-dimensional sequence")
+
+    rows: list[list[float]] = []
+
+    def append_front(front: Sequence[Any], label: str) -> None:
+        points = np.asarray(front, dtype=float)
+        if points.ndim != 2 or points.shape[1] != 2:
+            raise ValueError(
+                f"{label} must contain (length_ratio, travel_ratio) pairs"
+            )
+        if points.shape[0] != alpha_values.size:
+            raise ValueError(
+                f"{label} must contain one point per alpha "
+                f"({alpha_values.size} expected, got {points.shape[0]})"
+            )
+        if not np.all(np.isfinite(points)):
+            raise ValueError(f"{label} contains non-finite coordinates")
+        rows.append(points[:, 0].tolist())
+        rows.append(points[:, 1].tolist())
+
+    append_front(overall_front, "overall infimum front")
+    for batch_name, front in (batch_fronts or {}).items():
+        append_front(front, f"'{batch_name}' common front")
+
+    output = Path(path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerows(rows)
+    return output
 
 
 def run_clustering_analysis(
@@ -884,9 +967,15 @@ def run_clustering_analysis(
     n_clusters=None,
     k_range=None,
     standardize=False,
+    infimum_front=None,
+    alpha_labels=None,
+    front_alphas=None,
 ):
     """Run the single-batch clustering workflow and write its HTML report."""
     from ariadne_roots import quantify_cos
+
+    if alpha_labels is None:
+        alpha_labels = [point.get("alpha") for point in points]
 
     if len(points) < 3:
         return (
@@ -918,14 +1007,19 @@ def run_clustering_analysis(
         ],
         sample_labels=[point["sample"] for point in points],
         group_labels=[point["batch"] for point in points],
-        x_label="L / L_best",
+        alpha_labels=alpha_labels,
+        x_label="L / L_mst",
         y_label="(D/N) / D_sat",
         title=f"Clustering — {batch_name}",
         subtitle=(
             "Ward clustering in the raw excess-over-best objective "
             "space. Click a cluster to toggle it; double-click to "
-            "isolate. RSA hover; hold left click for 3×."
+            "isolate. Click the infimum legend entry to toggle the "
+            "synthetic front. Hover any point for α. RSA hover; hold "
+            "left click for 3×."
         ),
+        infimum_front=infimum_front,
+        front_alphas=front_alphas,
     )
     return f"Clustering output: {destination.name}"
 
@@ -939,11 +1033,20 @@ def run_permanova_analysis(
     seed=42,
     alpha=0.05,
     pairwise=True,
+    infimum_front=None,
+    common_fronts=None,
 ):
     """Run the multi-batch PERMANOVA/PERMDISP workflow and write its report."""
     from ariadne_roots import quantify_cos
 
     groups = [point["batch"] for point in points]
+    if common_fronts:
+        present_groups = set(groups)
+        common_fronts = {
+            str(name): front
+            for name, front in common_fronts.items()
+            if str(name) in present_groups
+        }
     if len(set(groups)) < 2:
         return (
             "PERMANOVA/PERMDISP skipped: fewer than two valid batches."
@@ -985,10 +1088,13 @@ def run_permanova_analysis(
         sample_labels=sample_ids,
         title="PERMANOVA / PERMDISP — batches in the common objective space",
         subtitle=(
-            "Euclidean distances on L/L_best and (D/N)/D_sat; "
-            "no PCA/PCoA. Click a batch to toggle it; double-click "
+            "Euclidean distances on L/L_mst and (D/N)/D_sat; "
+            "PERMANOVA uses them directly, PERMDISP uses internal PCoA. "
+            "Click a batch to toggle it; double-click "
             "to isolate. RSA hover; hold left click for 3×."
         ),
+        infimum_front=infimum_front,
+        common_fronts=common_fronts,
     )
     return f"PERMANOVA/PERMDISP output: {destination.name}"
 
@@ -1000,6 +1106,8 @@ def run_multivariate_analysis(
     timestamp,
     *,
     run_clustering=True,
+    infimum_front=None,
+    common_fronts=None,
 ):
     """Choose and run the clustering or PERMANOVA workflow."""
     if not points:
@@ -1012,6 +1120,16 @@ def run_multivariate_analysis(
             return "Single batch: clustering analysis skipped."
         batch_name = batch_names[0].strip() or "Batch 1"
         return run_clustering_analysis(
-            points, batch_name, output_dir, timestamp
+            points,
+            batch_name,
+            output_dir,
+            timestamp,
+            infimum_front=infimum_front,
         )
-    return run_permanova_analysis(points, output_dir, timestamp)
+    return run_permanova_analysis(
+        points,
+        output_dir,
+        timestamp,
+        infimum_front=infimum_front,
+        common_fronts=common_fronts,
+    )

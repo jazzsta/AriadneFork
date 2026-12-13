@@ -205,7 +205,7 @@ def test_estimate_rounds_for_region_reuses_front_and_saves_svg(
     def fail_if_called(*args, **kwargs):
         raise AssertionError("Pareto front should have been reused")
 
-    monkeypatch.setattr(quantify, "pareto_front", fail_if_called)
+    monkeypatch.setattr(quantify, "pareto_front_excess_best", fail_if_called)
 
     save_path = tmp_path / "sampling.svg"
     result = quantify.estimate_rounds_for_region(
@@ -312,6 +312,8 @@ def test_save_sampling_html_writes_interactive_plot(tmp_path):
         "all_points": [(10.0, 10.0, 1, 0.25, True)],
         "actual": (10.0, 10.0),
         "front": {0.0: [10.0, 10.0], 1.0: [10.0, 20.0]},
+        "l_mst": 10.0,
+        "d_sat": 10.0,
         "radius": (1.0, 1.0),
         "max_rounds": 3,
         "trees": [

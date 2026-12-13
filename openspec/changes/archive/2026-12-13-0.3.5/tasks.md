@@ -1,6 +1,6 @@
 ## 1. Common objective space
 
-- [x] 1.1 Define `L / L_best` and `(D/N) / D_sat` as the production 2D coordinates.
+- [x] 1.1 Define `L / L_mst` and `(D/N) / D_sat` as the production 2D coordinates.
 - [x] 1.2 Use the normalized excess-over-best cost for analytical front generation.
 - [x] 1.3 Use the normalized cost for random-baseline candidate evaluation.
 - [x] 1.4 Use the normalized cost for region-classification sampling.
@@ -11,7 +11,7 @@
 - [x] 2.1 Display common-space ratios in static Pareto plots.
 - [x] 2.2 Display common-space ratios and hover labels in interactive Pareto plots.
 - [x] 2.3 Display common-space ratios in static and interactive sampling plots.
-- [x] 2.4 Retain absolute straightened costs and expose `Length_ratio` and `Distance_ratio` in the Pareto CSV.
+- [x] 2.4 Retain absolute straightened costs and expose `L_mst`/`D_sat` and `L_steiner`/`D_frontsat` in the Pareto CSV.
 
 ## 3. Multivariate workflows
 
@@ -58,3 +58,12 @@
 - [x] 8.1 Present the common-space normalization, multivariate workflows, defaults, and test results for review.
 - [x] 8.2 Confirm that the 3D path-tortuosity pipeline is unchanged.
 - [x] 8.3 Confirm that research comparisons remain on the raw non-normalized path.
+
+## 9. Corrected common-space references
+
+- [x] 9.1 Replace the misleading `L_best` symbol with `L_mst` in the production package, CSV fields, plots, and docs.
+- [x] 9.2 Use `L_mst` and `D_sat` for plots, infimum fronts, random baseline, and sampling; keep `Length_ratio` and `Distance_ratio` on the front corners.
+- [x] 9.3 Keep the front-resulting `L_steiner` and `D_frontsat` corners only for the paper-defined `Tradeoff` metric and its components.
+- [x] 9.4 Add `L_mst`, `D_sat`, `L_steiner`, and `D_frontsat` to the Pareto CSV and scaling coverage.
+- [x] 9.5 Full suite after the reference correction: **285 passed, 1 skipped**.
+- [x] 9.6 Document and test that `D_sat` is the direct satellite tree mean, not a greedy front endpoint.

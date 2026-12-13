@@ -8,10 +8,10 @@ The comparison baseline is Ariadne **0.3.1**. It reports absolute 2D Pareto cost
 
 ### Common objective space
 
-- Normalized coordinates `L / L_best` and `(D/N) / D_sat`.
+- Normalized coordinates `L / L_mst` and `(D/N) / D_sat`.
 - Common-space production cost for the front, random baseline, and region-classification sampler.
 - Ratio-based 2D Pareto and sampling plots.
-- `Length_ratio` and `Distance_ratio` exposed in the Pareto CSV alongside absolute costs.
+- `L_mst`/`D_sat` common-space references and `L_steiner`/`D_frontsat` tradeoff references exposed in the Pareto CSV alongside absolute costs.
 
 ### Multivariate workflows
 
@@ -39,7 +39,7 @@ The comparison baseline is Ariadne **0.3.1**. It reports absolute 2D Pareto cost
 
 | Area | 0.3.1 | 0.3.5 |
 |---|---|---|
-| 2D plot costs | Absolute total length and average travel | `L / L_best` and `(D/N) / D_sat` |
+| 2D plot costs | Absolute total length and average travel | `L / L_mst` and `(D/N) / D_sat` |
 | Front cost | Excess-over-best internally, absolute reporting | Common-space optimization and reporting |
 | Random baseline | Raw candidate evaluation | Common-space candidate evaluation when greedy rounds are used |
 | Sampling optimization | Raw candidate evaluation | Common-space candidate evaluation |

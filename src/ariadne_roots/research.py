@@ -1,4 +1,4 @@
-"""Ariadne 0.3.5 research workflow.
+"""Ariadne 0.3.6 research workflow.
 
 This module follows the scientific story in *Road to Ariadne 0.3*:
 straightening, tip preservation, fixed-spacing and continuous fronts,
@@ -33,7 +33,6 @@ from ariadne_roots.pareto_functions import (
     graph_costs,
     k_nearest_neighbors,
     node_dist,
-    pareto_front,
     pareto_steiner_fast_analytical_preserve_tips_semi_random,
     point_dist,
     random_steiner_wrapper_analytical,
@@ -95,6 +94,43 @@ def _pareto_cost_cumulative(total_root_length, total_travel_distance, alpha):
     return cost
 
 
+def _pareto_steiner_fast_greedy(
+    G, alpha, strategy="average", multiple_base_connections=False, **kwargs
+):
+    """Run the production analytical generator in fully greedy mode."""
+    return pareto_steiner_fast_analytical_preserve_tips_semi_random(
+        G,
+        alpha,
+        optimization_rounds=len(get_critical_nodes(G)),
+        strategy=strategy,
+        multiple_base_connections=multiple_base_connections,
+        **kwargs,
+    )
+
+
+def pareto_front(
+    G, tree_payloads=None, strategy="average", multiple_base_connections=False
+):
+    """Compute the raw greedy Pareto front used by the research workflow.
+
+    Production uses
+    :func:`ariadne_roots.pareto_functions.pareto_front_excess_best`; this
+    wrapper keeps the historical raw-average front available for notebooks
+    and research comparisons.
+    """
+    def steiner_function(G, alpha):
+        return _pareto_steiner_fast_greedy(
+            G,
+            alpha,
+            strategy=strategy,
+            multiple_base_connections=multiple_base_connections,
+        )
+
+    return pareto_front_generic(
+        G, steiner_function, tree_payloads=tree_payloads
+    )
+
+
 def pareto_calcs_raw(H, n_random=DEFAULT_N_RANDOM, tree_payloads=None):
     """Legacy raw-average Pareto analysis, retained for research comparisons.
 
@@ -127,7 +163,7 @@ def pareto_calcs_raw(H, n_random=DEFAULT_N_RANDOM, tree_payloads=None):
         H_pareto,
         n_random,
         optimization_rounds=0,
-        l_best=None,
+        l_mst=None,
         d_sat=None,
     )
 

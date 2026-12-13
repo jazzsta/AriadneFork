@@ -7,13 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-13
+
+Ariadne 0.3.6 adds alpha-wise infimum fronts: a synthetic overall common front across RSAs and, for multiple batches, a batch-wide common front per batch.
+
+### Added
+
+- **Synthetic common fronts.** An alpha-wise infimum across RSAs, with a batch-wide common front for each batch. The clustering report shows the overall infimum; the PERMANOVA/PERMDISP report shows the overall infimum in black and each batch front in its batch color.
+- **Wide infimum CSV.** `report_infimum_<timestamp>.csv` stores 120 alpha columns, with the overall infimum first and one row pair per batch when several batches are analyzed.
+
+### Changed
+
+- Synthetic infimum/common fronts are toggleable from the report legend and deliberately carry no RSA hover payload.
+- Every synthetic-front alpha is now a visible marker; its native hover label reports α and both costs.
+- Clustering points now report their interpolated α in their hover labels.
+- The clustering Voronoi guide now uses the nearest labeled RSA rather than the nearest centroid, so a plotted RSA cannot appear on the wrong side of the guide. It remains a visual guide, not an exact Ward boundary.
+- **Corrected common-space references.** Removed the misleading `L_best` symbol from the production package and documentation. The common objective space for plots, sampling, and infimum fronts now uses `L_mst` (critical-node MST length) and `D_sat` (satellite tree mean direct base-to-tip distance). The paper-defined `Tradeoff` metric and its `Length_ratio`/`Distance_ratio` components use only the front-resulting `L_steiner` and `D_frontsat` corners; `D_frontsat` is the constrained minimum-travel corner, not the direct satellite mean.
+- **GUI region-factor validation.** The Analyzer now accepts any positive finite region factor, matching the API; the previous `[0, 1]` restriction was removed.
+- **Legacy code boundaries.** The raw `pareto_front()` and `pareto_cost()` paths moved to `research.py` and `legacy.py`; `pareto_functions.py` retains the production front, shared references, and 3D algorithms.
+
 ## [0.3.5] - 2026-12-08
 
 Ariadne 0.3.5 moves the 2D analysis and reporting workflow into the common excess-over-best objective space and separates analysis orchestration from statistics and rendering.
 
 ### Added
 
-- **Common objective-space reporting.** Pareto and sampling plots display `L / L_best` and `(D/N) / D_sat`; the Pareto CSV retains absolute lengths alongside the corresponding `Length_ratio` and `Distance_ratio` fields.
+- **Common objective-space reporting.** Pareto and sampling plots display `L / L_mst` and `(D/N) / D_sat`; the Pareto CSV retains absolute lengths along with the `L_mst` and `D_sat` normalizers.
 - **Common-space random and semi-random generation.** Random baselines and region-classification sampling evaluate candidate attachments with the normalized excess-over-best cost.
 - **Multiple root-base connections.** The analytical front, random baseline, and sampler support direct base-to-tip attachments when the input has more than one connection to the base.
 - **Front-generation progress.** The loading window reports percentage progress for the 2D and 3D fronts.
@@ -173,7 +192,8 @@ This release promotes the 3D Pareto path tortuosity work from [0.2.0a1](#020a1--
 - Multi-file batch processing
 - NetworkX-based graph algorithms for root networks
 
-[Unreleased]: https://github.com/jazzsta/AriadneFork/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/jazzsta/AriadneFork/compare/v0.3.6...HEAD
+[0.3.6]: https://github.com/jazzsta/AriadneFork/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/jazzsta/AriadneFork/compare/v0.3.1...v0.3.5
 [0.3.1]: https://github.com/jazzsta/AriadneFork/compare/v0.3...v0.3.1
 [0.3]: https://github.com/jazzsta/AriadneFork/compare/v0.2.0...v0.3

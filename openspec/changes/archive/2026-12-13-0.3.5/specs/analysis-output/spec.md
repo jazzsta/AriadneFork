@@ -6,7 +6,7 @@ The production 2D analysis SHALL evaluate analytical and randomized candidates i
 
 #### Scenario: Analytical front uses normalized costs
 - **WHEN** `pareto_front_excess_best()` evaluates an alpha value
-- **THEN** each candidate is scored with `α·L/L_best + (1−α)·(D/N)/D_sat`
+- **THEN** each candidate is scored with `α·L/L_mst + (1−α)·(D/N)/D_sat`
 
 #### Scenario: Semi-random sampling uses normalized costs
 - **WHEN** `estimate_rounds_for_region()` samples semi-random architectures with `normalized_cost=True`
@@ -28,7 +28,7 @@ Ariadne SHALL support Ward clustering of a single batch in the common objective 
 - **AND** the solution with the highest silhouette score is selected
 
 #### Scenario: Raw common-space coordinates
-- **GIVEN** points described by `L/L_best` and `(D/N)/D_sat`
+- **GIVEN** points described by `L/L_mst` and `(D/N)/D_sat`
 - **WHEN** Ward clustering is run
 - **THEN** no PCA, PCoA, or extra standardization is applied
 
@@ -40,6 +40,12 @@ Ariadne SHALL compare multiple batches using PERMANOVA and PERMDISP on Euclidean
 - **GIVEN** more than one batch with at least two valid points per batch
 - **WHEN** the multivariate workflow runs
 - **THEN** global PERMANOVA and PERMDISP are reported
+
+#### Scenario: PERMDISP internal ordination
+- **WHEN** PERMDISP is run
+- **THEN** the Euclidean distances in `[L/L_mst, (D/N)/D_sat]` are used to form the distance matrix
+- **AND** PERMDISP uses scikit-bio’s internal PCoA ordination to compute distances to group medians
+- **AND** no PCA/PCoA is applied to the plotted coordinates or to PERMANOVA
 - **AND** 999 permutations are used by default
 
 #### Scenario: Pairwise tests and correction
@@ -61,14 +67,14 @@ The 2D Pareto visualization pipeline SHALL display costs as excess-over-best rat
 #### Scenario: Static Pareto plot uses ratios
 - **GIVEN** 2D Pareto analysis results from `analyze.analyze()`
 - **WHEN** `plot_all()` is called
-- **THEN** the x-axis is `L / L_best`
+- **THEN** the x-axis is `L / L_mst`
 - **AND** the y-axis is `(D/N) / D_sat`
-- **AND** the front, actual tree, and random trees are normalized by the front's best length and travel values
+- **AND** the front, actual tree, and random trees are normalized by `L_mst` and `D_sat`, not by front minima
 
 #### Scenario: Interactive Pareto plot uses ratios
 - **GIVEN** 2D Pareto results with hover payloads
 - **WHEN** `visual_js.save_pareto_html()` is called
-- **THEN** the Plotly axes and hover labels use `L / L_best` and `(D/N) / D_sat`
+- **THEN** the Plotly axes and hover labels use `L / L_mst` and `(D/N) / D_sat`
 
 ### Requirement: Region Sampling Kernel and Defaults
 

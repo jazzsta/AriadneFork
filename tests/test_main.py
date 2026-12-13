@@ -28,40 +28,23 @@ class TestAnalysisProgressFeedback:
     """Tests for GUI progress feedback during analysis."""
 
     def test_gui_updates_during_analysis_loop(self):
-        """Test that GUI calls update_idletasks() after updating current file display.
-
-        The GUI must call update_idletasks() to force a refresh after updating
-        the output label, otherwise the interface appears frozen during analysis.
-        """
+        """The live analysis loop refreshes the loading window per file."""
         main_py = Path(__file__).parent.parent / "src" / "ariadne_roots" / "main.py"
         source = main_py.read_text()
 
-        # Look for the pattern: update output label followed by update_idletasks()
-        # The update should happen inside the analysis loop after setting file name
-        assert (
-            "self.output.config(text=self.output_info)" in source
-        ), "Expected output label config call not found"
-        assert "self.output.update_idletasks()" in source, (
-            "Expected update_idletasks() call not found. "
-            "The GUI must call update_idletasks() to refresh the label during analysis."
-        )
+        assert "self.loading_file_label.config(text=text)" in source
+        assert "self.loading_win.update_idletasks()" in source
+        assert "self.output.config(text=self.output_info)" in source
 
     def test_initial_analyzing_status_message(self):
-        """Test that analysis shows 'Analyzing N file(s)...' status at start.
-
-        Users should immediately see that analysis has begun with a count of
-        files being processed.
-        """
+        """The loading window identifies the file being analyzed."""
         main_py = Path(__file__).parent.parent / "src" / "ariadne_roots" / "main.py"
         source = main_py.read_text()
 
-        # The initial message should indicate analysis is starting
+        assert 'text = f"Analyzing: {filename}"' in source
         assert (
-            "Analyzing {len(self.tree_paths)} file(s)..." in source
-            or 'f"Analyzing {len(self.tree_paths)} file(s)..."' in source
-        ), (
-            "Expected initial 'Analyzing N file(s)...' status message not found. "
-            "Users need immediate feedback that analysis has started."
+            'text = f"Plant {plant_number} of {total_plants}: {filename}"'
+            in source
         )
 
 class Test3DPlotDataConsistency:
@@ -166,7 +149,7 @@ class TestConfigurableAnalysisUI:
         source = main_py.read_text()
 
         start = source.index("def _run_in_background")
-        end = source.index("def import_file", start)
+        end = source.index("def main():", start)
         worker_source = source[start:end]
 
         assert "gc.collect()" in worker_source
@@ -185,4 +168,4 @@ class TestConfigurableAnalysisUI:
         )
         assert "self.run_classification = True" in source
         assert "self.run_classification = run_classification_var.get()" in source
-        assert 'if getattr(self, "run_classification", True):' in source
+        assert "if self.run_classification:" in source

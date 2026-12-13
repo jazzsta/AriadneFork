@@ -150,7 +150,7 @@ def ward_cluster(
     ----------
     points
         ``n x p`` feature matrix.  For the Ariadne objective-space plot this
-        is usually the two columns ``L / L_best`` and ``(D/N) / D_sat``.
+        is usually the two columns ``L / L_mst`` and ``(D/N) / D_sat``.
     n_clusters
         Fixed number of clusters.  If ``None``, k is selected by the maximum
         mean silhouette over ``k_range``.
@@ -291,8 +291,11 @@ def run_permanova_permdisp(
     feature matrix is used, it is used as supplied by default; set
     ``standardize=True`` only if you explicitly want z-scored columns.
     For the common objective space pass the two columns
-    ``[L/L_best, (D/N)/D_sat]`` and leave ``standardize=False``.  No PCA or
-    PCoA is performed.  Global tests use ``permdisp(test="median")``.
+    ``[L/L_mst, (D/N)/D_sat]`` and leave ``standardize=False``.  No PCA or
+    PCoA is applied to the input coordinates; PERMANOVA uses the Euclidean
+    distances directly, while PERMDISP uses scikit-bio's internal PCoA
+    ordination to compute dispersions. Global tests use
+    ``permdisp(test="median")``.
 
     Pairwise PERMANOVA and PERMDISP are run when either global test has
     p < alpha.  Pairwise p-values are Benjamini-Hochberg adjusted separately

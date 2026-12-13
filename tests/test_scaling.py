@@ -230,6 +230,10 @@ class TestScalingTransformation:
             "Length_ratio": 2.49,
             "Distance_ratio": 1.03,
             # Length/distance metrics - SHOULD be scaled
+            "L_mst": 4927.69,
+            "D_sat": 1300.94,
+            "L_steiner": 4920.75,
+            "D_frontsat": 32523.42,
             "Steiner_length": 4920.75,
             "Steiner_distance": 39266.99,
             "Satellite_length": 32523.42,
@@ -246,6 +250,10 @@ class TestScalingTransformation:
         assert scaled["Distance_ratio"] == 1.03
 
         # Length/distance metrics should be scaled
+        assert scaled["L_mst"] == 4927.69 * 2.0
+        assert scaled["D_sat"] == 1300.94 * 2.0
+        assert scaled["L_steiner"] == 4920.75 * 2.0
+        assert scaled["D_frontsat"] == 32523.42 * 2.0
         assert scaled["Steiner_length"] == 4920.75 * 2.0
         assert scaled["Steiner_distance"] == 39266.99 * 2.0
         assert scaled["Satellite_length"] == 32523.42 * 2.0

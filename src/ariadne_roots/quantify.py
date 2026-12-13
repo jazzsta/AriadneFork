@@ -20,11 +20,11 @@ from matplotlib.patches import Rectangle
 from networkx.readwrite import json_graph
 
 from ariadne_roots.pareto_functions import (
-    pareto_front,
     pareto_front_excess_best,
     pareto_steiner_fast_analytical_preserve_tips_semi_random,
     excess_over_best_cost_factory,
     get_critical_nodes,
+    common_space_references,
     straighten_tree,
     graph_costs,
     point_dist,
@@ -32,7 +32,6 @@ from ariadne_roots.pareto_functions import (
 )
 from ariadne_roots.visual_js import (
     calculate_plot_buffer,
-    front_ratio_normalizers,
     tree_hover_script,
 )
 from ariadne_roots import config
@@ -199,20 +198,27 @@ def calc_len_LRs(H):
 
 
 def plot_all(
-    front, actual, randoms, mrand, srand, dest, hover_trees=None
+    front,
+    actual,
+    randoms,
+    mrand,
+    srand,
+    dest,
+    hover_trees=None,
+    *,
+    l_mst,
+    d_sat,
 ):  # pragma: no cover
-    """Plot the Pareto front as excess-over-best ratios.
+    """Plot the Pareto front in the common objective space.
 
-    The axes are ``L / L_best`` and ``(D/N) / D_sat``. ``hover_trees`` is
+    The axes are ``L / L_mst`` and ``(D/N) / D_sat``. ``hover_trees`` is
     retained for API compatibility; HTML rendering lives in ``visual_js``.
     """
     fig = plt.figure()
     ax = fig.add_subplot(111)
 
-    l_best, d_sat = front_ratio_normalizers(front)
-
     def normalize_length(value):
-        return value / l_best
+        return value / l_mst
 
     def normalize_travel(value):
         return value / d_sat
@@ -276,7 +282,7 @@ def plot_all(
         markeredgewidth=1.5,
     )
 
-    ax.set_xlabel("L / L_best", fontsize=15)
+    ax.set_xlabel("L / L_mst", fontsize=15)
     ax.set_ylabel("(D/N) / D_sat", fontsize=15)
 
     # Set limits to focus on the relevant area (Pareto front centered)
@@ -470,10 +476,18 @@ def plot_all_3d(
 
 
 def distance_from_front(front, actual_tree):
-    """Return the interpolated alpha for the actual tree, and its distance to the front.
+    """Return the interpolated alpha and multiplicative scaling distance.
 
-    Interpolates between the two closest discrete alpha values on the Pareto front
-    for higher precision (based on Matt Platre's implementation).
+    For each front point ``r`` the code evaluates the multiplicative
+    candidate distance
+
+        rho(r) = max(actual_length / r_length,
+                     actual_distance / r_distance)
+
+    and takes the minimum as the scaling distance. It then interpolates the
+    alpha values of the two front points with the smallest ``rho`` using
+    inverse-distance weights. The absolute costs may be used directly because
+    the common-space normalizers cancel in each ratio.
 
     Args:
         actual_tree: Tuple of (total_root_length, average_travel_distance)
@@ -492,6 +506,11 @@ def distance_from_front(front, actual_tree):
         material_ratio = actual_tree[0] / alpha_tree[0]
         transport_ratio = actual_tree[1] / alpha_tree[1]
         distances[alpha_value] = max(material_ratio, transport_ratio)
+
+    if not distances:
+        raise ValueError(
+            "Cannot compute distance to an empty or invalid Pareto front."
+        )
 
     # Find the two closest alpha values
     sorted_alphas = sorted(distances.items(), key=lambda x: x[1])
@@ -683,105 +702,62 @@ def centered_ramosity(tree, base_node=0, return_details=False):
 
 
 def calculate_tradeoff(front, actual_tree):
-    """Calculate a tradeoff metric comparing the actual root to optimal architectures.
+    """Calculate the paper-defined tradeoff metric from front corners.
 
-    Conn et al., 2019 (https://doi.org/10.1371/journal.pcbi.1007325) describe
-    a tradeoff feature in which:
-
-        "The numerator quantifies the excess length of the plant compared to the
-        optimal minimum length of the Steiner tree. Similarly, the denominator
-        quantifies the excess travel distance of the plant compared to the optimal
-        minimum travel distance of the Satellite tree. A high value of this feature
-        (i.e., a large numerator and small denominator) indicates that the plant
-        prioritizes minimizing travel distance; a low trade-off value indicates
-        the plant prioritizes minimizing total length."
-
-    That description corresponds to the ratio-based metric used here:
-        (actual_length / steiner_length) / (actual_distance / satellite_distance)
-
-    This quantifies the prioritization between minimizing total root length
-    (material cost) and minimizing average travel distance (transport
-    efficiency), complementary to the alpha value on the Pareto front.
-
-    Centered Ramosity interpretation:  If the actual tree has total length
-    ``L_A``, average travel distance ``D_A``, and ``N`` tips, its centered
-    ramosity is
-
-        R_c,A = 1 - L_A / (N * D_A) = (N * D_A - L_A) / (N * D_A).
-
-    Define the front-corner reference
-
-        R_c,ref = 1 - L_S / (N * D_T),
-
-    where ``L_S`` is the Steiner (minimum-len gth) front length and ``D_T`` is
-    the Satellite (minimum-average-travel) front distance. Then
-
-        Tradeoff = (1 - R_c,A) / (1 - R_c,ref).
-
-    Thus the tradeoff metric is the complement of centered ramosity,
-    normalized by the front's own corner ratio. It is a relative position
-    metric, not an absolute geometric sharing measure.
-
-    - Steiner architecture: Minimizes total root length (material cost)
-    - Satellite architecture: Minimizes average travel distance
+    Conn et al. (2019) define the tradeoff relative to the front's optimal
+    architectures. This is the only calculation that uses the greedy front
+    corners instead of the common-space objective normalizers. ``L_steiner``
+    is the minimum total length on the front. ``D_frontsat`` is the minimum
+    average travel on the front: the satellite-like corner that satisfies the
+    front's tip, branching, and minimum-length constraints. The common-space
+    references ``L_mst`` and ``D_sat`` belong to the plots and are not used
+    here.
 
     Args:
         front: Dict of {alpha: [total_length, average_travel_distance]}
         actual_tree: Tuple of (total_root_length, average_travel_distance)
 
     Returns:
-        Dict with Tradeoff metric and component values:
-        - Tradeoff: Length_ratio / Distance_ratio
-        - Steiner_length: Min total root length on Pareto front
-        - Steiner_distance: Average travel distance of the Steiner architecture
-        - Satellite_length: Total root length of the Satellite architecture
-        - Satellite_distance: Average travel distance of the Satellite architecture
-        - Length_ratio: actual_length / steiner_length
-        - Distance_ratio: actual_distance / satellite_distance
+        Dict with:
+        - Tradeoff: paper tradeoff metric
+        - Steiner_length: Min total root length on the greedy Pareto front
+        - Steiner_distance: Average travel of that front point
+        - Satellite_length: Total root length at the min-travel front point
+        - Satellite_distance: Min average travel on the greedy Pareto front
+        - L_steiner: Material reference used for Length_ratio
+        - D_frontsat: Constrained travel reference used for Distance_ratio
+        - Length_ratio: actual_length / L_steiner
+        - Distance_ratio: actual_distance / D_frontsat
     """
     # Extract Pareto front values
     front_points = list(front.values())  # List of [total_length, travel_distance] pairs
 
-    if len(front_points) < 1:
-        print("Warning: Pareto front is empty, cannot calculate Tradeoff")
-        return {
-            "Tradeoff": None,
-            "Steiner_length": None,
-            "Steiner_distance": None,
-            "Satellite_length": None,
-            "Satellite_distance": None,
-            "Length_ratio": None,
-            "Distance_ratio": None,
-        }
+    if not front_points:
+        raise ValueError(
+            "Cannot calculate Tradeoff from an empty Pareto front."
+        )
 
-    # Find Steiner architecture (minimizes total root length)
+    # Greedy front corners. D_frontsat is the front's constrained satellite.
     steiner_point = min(front_points, key=lambda x: x[0])
-    steiner_length, steiner_distance = steiner_point
+    l_steiner, steiner_distance = steiner_point
 
-    # Find Satellite architecture (minimizes average travel distance)
     satellite_point = min(front_points, key=lambda x: x[1])
-    satellite_length, satellite_distance = satellite_point
+    satellite_length, d_frontsat = satellite_point
 
     # Actual tree values
     actual_length, actual_distance = actual_tree
 
-    # Calculate ratios - handle division by zero
-    if steiner_length == 0:
+    # Tradeoff components use the front-resulting references exclusively.
+    if l_steiner == 0:
         length_ratio = None
-        print("Warning: Steiner length is 0, length_ratio set to None")
     else:
-        length_ratio = float(actual_length / steiner_length)
+        length_ratio = float(actual_length / l_steiner)
 
-    if satellite_distance == 0:
+    if d_frontsat == 0:
         distance_ratio = None
-        print(
-            "Warning: Satellite average travel distance is 0, "
-            "distance_ratio set to None"
-        )
     else:
-        distance_ratio = float(actual_distance / satellite_distance)
+        distance_ratio = float(actual_distance / d_frontsat)
 
-    # Calculate tradeoff
     if (
         length_ratio is None
         or length_ratio == 0
@@ -795,10 +771,12 @@ def calculate_tradeoff(front, actual_tree):
 
     return {
         "Tradeoff": tradeoff,
-        "Steiner_length": float(steiner_length),
+        "Steiner_length": float(l_steiner),
         "Steiner_distance": float(steiner_distance),
         "Satellite_length": float(satellite_length),
-        "Satellite_distance": float(satellite_distance),
+        "Satellite_distance": float(d_frontsat),
+        "L_steiner": float(l_steiner),
+        "D_frontsat": float(d_frontsat),
         "Length_ratio": length_ratio,
         "Distance_ratio": distance_ratio,
     }
@@ -812,7 +790,7 @@ def distance_from_front_3d(front, actual_tree):
     minimum scaling factor needed to make a Pareto-optimal tree dominate the
     actual tree in all objectives.
 
-    Implements barycentric interpolation with the 3 nearest (α, β) points for
+    Implements inverse-distance weighting with the 3 nearest (α, β) points for
     higher precision, matching the 2D distance_from_front() approach.
 
     Formula: ε = min_{r ∈ Front} max_i (actual_i / front_i)
@@ -1141,7 +1119,7 @@ def estimate_rounds_for_region(G, n_samples=2000, region_factor=1.0,
                                 actual=None, scale_factor=1.0,
                                 progress_callback=None, collect_trees=False,
                                 min_length=None, multiple_base_connections=False,
-                                normalized_cost=True):
+                                normalized_cost=True, l_mst=None, d_sat=None):
     """
     Sample semi-random RSAs and estimate the number of optimization rounds
     needed to reach an elliptical region around the actual (straightened) tree.
@@ -1186,6 +1164,10 @@ def estimate_rounds_for_region(G, n_samples=2000, region_factor=1.0,
         normalized_cost: If True, evaluate semi-random attachments in the
             common excess-over-best objective space. Set to False for the
             research comparison pipeline, which uses raw costs.
+        l_mst: Optional critical-node MST length reference. Computed from G
+            when omitted.
+        d_sat: Optional satellite tree mean direct base-to-tip travel reference.
+            Computed from G when omitted.
 
     Returns:
         dict with weighted stats for rounds and alpha, plus raw data.
@@ -1206,7 +1188,14 @@ def estimate_rounds_for_region(G, n_samples=2000, region_factor=1.0,
             H, min_length=min_length, multiple_base_connections=multiple_base_connections
         )
 
-    l_best, d_sat = front_ratio_normalizers(front)
+    if l_mst is None or d_sat is None:
+        computed_l_mst, computed_d_sat = common_space_references(
+            H, critical_nodes
+        )
+        if l_mst is None:
+            l_mst = computed_l_mst
+        if d_sat is None:
+            d_sat = computed_d_sat
 
     from ariadne_roots.quantify import distance_from_front
     _, scaling_distance = distance_from_front(front, actual)
@@ -1253,7 +1242,7 @@ def estimate_rounds_for_region(G, n_samples=2000, region_factor=1.0,
 
     report_every = max(1, n_samples // 100)
     cost_function_factory = (
-        excess_over_best_cost_factory(l_best, d_sat)
+        excess_over_best_cost_factory(l_mst, d_sat)
         if normalized_cost
         else None
     )
@@ -1333,7 +1322,7 @@ def estimate_rounds_for_region(G, n_samples=2000, region_factor=1.0,
             'all_points': all_points, 'actual': actual, 'front': updated_front,
             'scaling_distance': scaling_distance,
             'radius': (radius_w, radius_t),
-            'l_best': float(l_best),
+            'l_mst': float(l_mst),
             'd_sat': float(d_sat),
             'normalized_cost': bool(normalized_cost),
             'max_rounds': max_rounds,
@@ -1391,7 +1380,7 @@ def estimate_rounds_for_region(G, n_samples=2000, region_factor=1.0,
             'front': updated_front,
             'scaling_distance': scaling_distance,
             'radius': (radius_w, radius_t),
-            'l_best': float(l_best),
+            'l_mst': float(l_mst),
             'd_sat': float(d_sat),
             'normalized_cost': bool(normalized_cost),
             'max_rounds': max_rounds,
@@ -1416,20 +1405,20 @@ def estimate_rounds_for_region(G, n_samples=2000, region_factor=1.0,
 
         # Display excess-over-best ratios; raw costs stay in the result.
         front_points = sorted(updated_front.values(), key=lambda p: p[0])
-        fx = [p[0] / l_best for p in front_points]
+        fx = [p[0] / l_mst for p in front_points]
         fy = [p[1] / d_sat for p in front_points]
         ax.plot(fx, fy, '-', color='black', linewidth=2,
                 label='Pareto Front', zorder=3)
 
         # Ellipse around actual tree
         theta = np.linspace(0, 2 * np.pi, 200)
-        cx = (actual[0] + radius_w * np.cos(theta)) / l_best
+        cx = (actual[0] + radius_w * np.cos(theta)) / l_mst
         cy = (actual[1] + radius_t * np.sin(theta)) / d_sat
         ax.plot(cx, cy, '--', color='red', linewidth=2,
                 label='Target region', zorder=2)
 
         # Actual tree
-        ax.scatter(actual[0] / l_best, actual[1] / d_sat,
+        ax.scatter(actual[0] / l_mst, actual[1] / d_sat,
                    marker='*', color='black', s=250,
                    zorder=6, label='Actual (straightened)', edgecolors='white')
 
@@ -1437,7 +1426,7 @@ def estimate_rounds_for_region(G, n_samples=2000, region_factor=1.0,
         if all_points:
             pts_rounds = np.array([p[2] for p in all_points])
             pts_alphas = np.array([p[3] for p in all_points])
-            pts_x = [p[0] / l_best for p in all_points]
+            pts_x = [p[0] / l_mst for p in all_points]
             pts_y = [p[1] / d_sat for p in all_points]
 
             norm_rounds = pts_rounds / max(max_rounds, 1)
@@ -1451,7 +1440,7 @@ def estimate_rounds_for_region(G, n_samples=2000, region_factor=1.0,
             ax.scatter(pts_x, pts_y, c=colors_rgb, s=point_sizes, zorder=1,
                        edgecolors='none', alpha=0.7, label='Samples')
 
-        ax.set_xlabel("L / L_best", fontsize=13)
+        ax.set_xlabel("L / L_mst", fontsize=13)
         ax.set_ylabel("(D/N) / D_sat", fontsize=13)
         ax.set_title(f"Sampling for rounds estimation "
                      f"(radius={region_factor})", fontsize=14)

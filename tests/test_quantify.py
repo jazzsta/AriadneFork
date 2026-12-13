@@ -328,6 +328,12 @@ def test_distance_from_front_on_front():
     assert math.isclose(scaling, 1.0, rel_tol=1e-8)
 
 
+def test_distance_from_front_empty_front_raises():
+    """An empty/invalid front is an error, not a plottable distance."""
+    with pytest.raises(ValueError, match="empty or invalid Pareto front"):
+        distance_from_front({}, (10.0, 10.0))
+
+
 def test_distance_from_front_dominated():
     """Test distance when actual tree is dominated (worse than front)."""
     front = {
@@ -484,14 +490,16 @@ def test_calculate_tradeoff_calculation():
 
     result = calculate_tradeoff(front, actual)
 
-    # Length_ratio = actual_length / steiner_length = 50/10 = 5.0
+    # Length_ratio = actual_length / L_steiner = 50/10 = 5.0
     assert math.isclose(result["Length_ratio"], 5.0, rel_tol=1e-8)
 
-    # Distance_ratio = actual_distance / satellite_distance = 50/10 = 5.0
+    # Distance_ratio = actual_distance / D_frontsat = 50/10 = 5.0
     assert math.isclose(result["Distance_ratio"], 5.0, rel_tol=1e-8)
 
-    # Tradeoff = Length_ratio / Distance_ratio = 5.0/5.0 = 1.0
+    # Tradeoff uses the front corners: 5.0/5.0 = 1.0
     assert math.isclose(result["Tradeoff"], 1.0, rel_tol=1e-8)
+    assert result["L_steiner"] == result["Steiner_length"]
+    assert result["D_frontsat"] == result["Satellite_distance"]
 
 
 def test_calculate_tradeoff_all_fields_present():
@@ -510,11 +518,15 @@ def test_calculate_tradeoff_all_fields_present():
         "Steiner_distance",
         "Satellite_length",
         "Satellite_distance",
+        "L_steiner",
+        "D_frontsat",
         "Length_ratio",
         "Distance_ratio",
     ]
     for field in expected_fields:
         assert field in result, f"Missing field: {field}"
+    assert "L_mst" not in result
+    assert "D_sat" not in result
 
 
 def test_calculate_tradeoff_division_by_zero_actual():
@@ -528,7 +540,7 @@ def test_calculate_tradeoff_division_by_zero_actual():
 
     result = calculate_tradeoff(front, actual)
 
-    # Length_ratio is still computable; Distance_ratio is zero.
+    # Tradeoff ratios use the front corners.
     assert result["Length_ratio"] == 5.0
     assert result["Distance_ratio"] == 0.0
     assert result["Tradeoff"] is None
@@ -547,17 +559,18 @@ def test_calculate_tradeoff_division_by_zero_satellite():
 
     result = calculate_tradeoff(front, actual)
 
-    # Should handle gracefully - Distance_ratio cannot be computed
+    # The front's minimum-travel corner has zero travel.
     assert result["Length_ratio"] == 5.0
     assert result["Distance_ratio"] is None
     assert result["Tradeoff"] is None
     # Other values should still be calculated
     assert result["Steiner_length"] == 10
     assert result["Satellite_distance"] == 0
+    assert result["D_frontsat"] == 0
 
 
 def test_calculate_tradeoff_zero_steiner_length():
-    """Test handling when the Steiner length is 0."""
+    """Test handling when the greedy Steiner length is 0."""
     front = {
         0.0: [100, 10],
         1.0: [0, 100],  # Steiner point with zero length
@@ -566,30 +579,20 @@ def test_calculate_tradeoff_zero_steiner_length():
 
     result = calculate_tradeoff(front, actual)
 
-    # Length_ratio cannot be computed; Distance_ratio is still valid.
+    # The front's minimum-length corner has zero length.
     assert result["Length_ratio"] is None
     assert result["Distance_ratio"] == 5.0
     assert result["Tradeoff"] is None
     # Other values should still be calculated
     assert result["Steiner_length"] == 0
     assert result["Satellite_distance"] == 10
+    assert result["L_steiner"] == 0
 
 
 def test_calculate_tradeoff_empty_front():
-    """Test handling of empty Pareto front."""
-    front = {}
-    actual = (50, 50)
-
-    result = calculate_tradeoff(front, actual)
-
-    # All values should be None
-    assert result["Tradeoff"] is None
-    assert result["Steiner_length"] is None
-    assert result["Steiner_distance"] is None
-    assert result["Satellite_length"] is None
-    assert result["Satellite_distance"] is None
-    assert result["Length_ratio"] is None
-    assert result["Distance_ratio"] is None
+    """An empty Pareto front is an error, not a reportable tradeoff."""
+    with pytest.raises(ValueError, match="empty Pareto front"):
+        calculate_tradeoff({}, (50, 50))
 
 
 def test_calculate_tradeoff_returns_python_floats():
@@ -609,6 +612,8 @@ def test_calculate_tradeoff_returns_python_floats():
         "Steiner_distance",
         "Satellite_length",
         "Satellite_distance",
+        "L_steiner",
+        "D_frontsat",
         "Length_ratio",
         "Distance_ratio",
     ]:
@@ -863,7 +868,7 @@ def test_analyze(
         )
 
         # check the results
-        assert len(results) == 45
+        assert len(results) == 49
         # Random values are not tested here
         # Scalar assertions
         assert isclose(results["Total root length"], 12785.077747551752, rel_tol=1e-8)
@@ -888,6 +893,16 @@ def test_analyze(
         assert isclose(results["Steiner_distance"], 1599.271549395502, rel_tol=1e-8)
         assert isclose(results["Satellite_length"], 30645.921081313078, rel_tol=1e-8)
         assert isclose(results["Satellite_distance"], 1302.2223130749965, rel_tol=1e-8)
+        assert isclose(results["L_mst"], 4927.692014278769, rel_tol=1e-8)
+        assert isclose(
+            results["D_sat"], 1300.9371505116767, rel_tol=1e-8
+        )
+        assert isclose(
+            results["L_steiner"], 5129.018826167592, rel_tol=1e-8
+        )
+        assert isclose(
+            results["D_frontsat"], 1302.2223130749965, rel_tol=1e-8
+        )
         assert isclose(
             results["Length_ratio"], 2.4926946421650737, rel_tol=1e-8
         )
@@ -1006,6 +1021,8 @@ def test_save_pareto_html_embeds_hover_tree_payloads(tmp_path):
         18.0,
         html_path,
         hover_trees=hover_trees,
+        l_mst=10.0,
+        d_sat=10.0,
     )
 
     text = html_path.read_text(encoding="utf-8")

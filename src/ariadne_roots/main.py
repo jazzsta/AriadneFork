@@ -37,6 +37,7 @@ from ariadne_roots.analyze import (
     classify_region,
     run_multivariate_analysis,
     split_analysis_results,
+    write_infimum_csv,
     write_pareto_outputs,
 )
 
@@ -1206,7 +1207,7 @@ class AnalyzerUI(tk.Frame):
         tk.Label(
             self.options_frame,
             text=(
-                "radius = proportion of scaling distance to front; "
+                "radius = multiple of scaling distance to front; "
                 "samples = number of semi-random trees"
             ),
             fg="#555555",
@@ -1284,11 +1285,10 @@ class AnalyzerUI(tk.Frame):
         if (
             not np.isfinite(region_factor)
             or region_factor <= 0
-            or region_factor > 1
         ):
             messagebox.showerror(
                 "Invalid radius",
-                "The radius must be a proportion between 0 and 1.",
+                "The radius must be a positive finite number.",
             )
             return False
         if n_samples <= 0:
@@ -1917,6 +1917,8 @@ class AnalyzerUI(tk.Frame):
         total_files = sum(len(batch["paths"]) for batch in batches)
         file_index = 0
         analysis_points = []
+        all_fronts = []
+        batch_fronts = {}
         rsa_writer = None
         pareto_writer = None
         report_3d_writer = None
@@ -2077,8 +2079,8 @@ class AnalyzerUI(tk.Frame):
                     scaled_pareto.update(batch_fields)
 
                     # Common objective space: straightened length over the
-                    # Steiner front corner, and straightened average travel
-                    # over the Satellite front corner.
+                    # critical-node MST length, and straightened average travel
+                    # over the satellite tree's mean direct base-to-tip distance.
                     try:
                         length_actual = float(
                             pareto_results[
@@ -2090,28 +2092,30 @@ class AnalyzerUI(tk.Frame):
                                 "Average travel distance (straightened)"
                             ]
                         )
-                        steiner_length = float(
-                            pareto_results["Steiner_length"]
-                        )
-                        satellite_distance = float(
-                            pareto_results["Satellite_distance"]
-                        )
+                        l_mst = float(pareto_results["L_mst"])
+                        d_sat = float(pareto_results["D_sat"])
                         actual_payload = hover_trees.get("actual")
                         if (
                             actual_payload
                             and np.isfinite(length_actual)
                             and np.isfinite(travel_actual)
-                            and np.isfinite(steiner_length)
-                            and np.isfinite(satellite_distance)
-                            and steiner_length > 0
-                            and satellite_distance > 0
+                            and np.isfinite(l_mst)
+                            and np.isfinite(d_sat)
+                            and l_mst > 0
+                            and d_sat > 0
                         ):
                             analysis_points.append(
                                 {
                                     "batch": batch_name,
                                     "sample": graph_name_noext,
-                                    "L_norm": length_actual / steiner_length,
-                                    "D_norm": travel_actual / satellite_distance,
+                                    "L_norm": length_actual / l_mst,
+                                    "D_norm": travel_actual / d_sat,
+                                    "alpha": (
+                                        float(pareto_results["alpha"])
+                                        if pareto_results.get("alpha")
+                                        is not None
+                                        else None
+                                    ),
                                     "payload": actual_payload,
                                 }
                             )
@@ -2120,6 +2124,31 @@ class AnalyzerUI(tk.Frame):
                             "Could not collect objective-space point for %s",
                             graph_name,
                         )
+
+                    # Keep the absolute front per RSA. The infimum helper
+                    # normalizes each front by its own corners before pooling
+                    # alpha values across RSAs.
+                    try:
+                        front_l_mst = float(pareto_results["L_mst"])
+                        front_d_sat = float(pareto_results["D_sat"])
+                    except (KeyError, TypeError, ValueError):
+                        logging.exception(
+                            "Could not read common-space normalizers for %s",
+                            graph_name,
+                        )
+                    else:
+                        if (
+                            front
+                            and np.isfinite(front_l_mst)
+                            and np.isfinite(front_d_sat)
+                            and front_l_mst > 0
+                            and front_d_sat > 0
+                        ):
+                            normalizer = (front_l_mst, front_d_sat)
+                            all_fronts.append((front, normalizer))
+                            batch_fronts.setdefault(
+                                batch_name, []
+                            ).append((front, normalizer))
 
                     if rsa_writer is None:
                         rsa_writer = csv.DictWriter(
@@ -2140,6 +2169,7 @@ class AnalyzerUI(tk.Frame):
                         scaled_3d = scaling.apply_scaling_transformation(
                             results_3d, self.length_scale_factor
                         )
+                        scaled_3d["filename"] = graph_name_noext
                         scaled_3d.update(batch_fields)
                         if report_3d_handle is None:
                             report_3d_handle = open(
@@ -2169,6 +2199,8 @@ class AnalyzerUI(tk.Frame):
                         results["Travel distance (random)"],
                         pareto_path,
                         hover_trees=hover_trees,
+                        l_mst=results["L_mst"],
+                        d_sat=results["D_sat"],
                     )
                     if run_3d:
                         quantify.plot_all_3d(
@@ -2196,12 +2228,55 @@ class AnalyzerUI(tk.Frame):
             self.add_batch_button.config(state="normal")
 
         multivariate_note = ""
+        infimum_note = ""
         batch_names = [
             batch.get("resolved_name")
             or batch["name_var"].get().strip()
             or f"Batch {index + 1}"
             for index, batch in enumerate(batches)
         ]
+
+        try:
+            infimum_front = pf.infimum_pareto_front(
+                [item[0] for item in all_fronts],
+                normalizers=[item[1] for item in all_fronts],
+            )
+            batch_common_fronts = {
+                name: pf.infimum_pareto_front(
+                    [item[0] for item in fronts],
+                    normalizers=[item[1] for item in fronts],
+                )
+                for name, fronts in batch_fronts.items()
+            }
+        except (TypeError, ValueError):
+            logging.exception("Could not compute the infimum fronts")
+            infimum_front = []
+            batch_common_fronts = {}
+        batch_common_fronts = {
+            name: front
+            for name, front in batch_common_fronts.items()
+            if front
+        }
+        if infimum_front:
+            csv_batch_fronts = (
+                batch_common_fronts
+                if len(batch_common_fronts) > 1
+                else None
+            )
+            infimum_dest = (
+                self.output_path / f"report_infimum_{timestamp}.csv"
+            )
+            try:
+                write_infimum_csv(
+                    infimum_front,
+                    csv_batch_fronts,
+                    infimum_dest,
+                )
+                infimum_note = f"Infimum front CSV: {infimum_dest.name}"
+            except (OSError, TypeError, ValueError) as error:
+                logging.exception("Could not write the infimum front CSV")
+                infimum_note = f"Infimum front CSV failed: {error}"
+
         try:
             multivariate_note = run_multivariate_analysis(
                 analysis_points,
@@ -2209,6 +2284,12 @@ class AnalyzerUI(tk.Frame):
                 self.output_path,
                 timestamp,
                 run_clustering=self.run_clustering_var.get(),
+                infimum_front=infimum_front or None,
+                common_fronts=(
+                    batch_common_fronts
+                    if len(batch_common_fronts) > 1
+                    else None
+                ),
             )
         except Exception as error:
             logging.exception("Multivariate analysis failed")
@@ -2222,7 +2303,8 @@ class AnalyzerUI(tk.Frame):
         messagebox.showinfo(
             "Analysis Complete",
             f"Processed {file_index} file(s) from {len(batches)} batch(es).\n\n"
-            f"{multivariate_note}\n\n"
+            f"{multivariate_note}\n"
+            f"{infimum_note}\n\n"
             f"Output folder: {self.output_path}",
         )
 
@@ -2332,8 +2414,8 @@ class AnalyzerUI(tk.Frame):
                     raise ValueError("Invalid values provided.")
                 if (
                     n_samples <= 0
+                    or not np.isfinite(region_factor)
                     or region_factor <= 0
-                    or region_factor > 1
                 ):
                     raise ValueError("Invalid sampling values provided.")
 
@@ -2618,290 +2700,6 @@ class AnalyzerUI(tk.Frame):
         if "value" in error:
             raise error["value"]
         return result.get("value")
-
-    def import_file(self):
-        """Load input files."""
-        self.tree_paths = filedialog.askopenfilenames(
-            parent=self.base, initialdir="./", title="Select files to analyze:"
-        )
-
-        if len(self.tree_paths) == 0:  # no selection made
-            return
-
-        # Inform user about next step
-        messagebox.showinfo(
-            "Select Output Folder",
-            f"Selected {len(self.tree_paths)} file(s) for analysis.\n\n"
-            "Next: Choose where to save the results (CSV reports and plots).",
-        )
-
-        # Get output folder
-        output_folder = filedialog.askdirectory(
-            parent=self.base,
-            initialdir="./",
-            title="Select output folder for analysis results (CSV & plots):",
-            mustexist=True,
-        )
-
-        # Check if user cancelled
-        if not output_folder:
-            messagebox.showwarning(
-                "Cancelled", "No output folder selected. Analysis cancelled."
-            )
-            return
-
-        self.output_path = Path(output_folder)
-
-        # create the CSV reports
-        timestamp = datetime.now()
-        stamp = timestamp.strftime("%Y%m%d_%H%M%S")
-        report_rsa_dest = self.output_path / f"report_rsa_{stamp}.csv"
-        report_pareto_dest = self.output_path / f"report_pareto_{stamp}.csv"
-        report_3d_dest = self.output_path / f"report_3d_{stamp}.csv"
-
-        # Disable buttons during analysis to prevent re-clicks and rendering issues
-        self.load_button.config(state="disabled")
-        self.settings_button.config(state="disabled")
-
-        # Show analyzing status immediately
-        self.output_info = f"Analyzing {len(self.tree_paths)} file(s)..."
-        self.output.config(text=self.output_info)
-        self.output.update_idletasks()  # Force label refresh only
-        i = 1
-
-        for json_file in self.tree_paths:
-            graph_name = Path(json_file).name
-            graph_name_noext = Path(graph_name).stem
-            pareto_name = graph_name_noext + "_pareto.png"
-            pareto_3d_name = graph_name_noext + "_pareto_3d.png"
-            sampling_name = graph_name_noext + "_sampling.html"
-
-            pareto_path = self.output_path / pareto_name
-            pareto_3d_path = self.output_path / pareto_3d_name
-            sampling_path = self.output_path / sampling_name
-
-            # update current file count list
-            self.output_info = self.output_info + "\n" + graph_name
-            self.output.config(text=self.output_info)
-            self.output.update_idletasks()  # Force label refresh only
-
-            # load and process graph data
-            with open(json_file, mode="r") as h:
-                data = json.load(h)
-
-                # Validate JSON format - must be networkx adjacency format
-                if (
-                    not isinstance(data, dict)
-                    or "nodes" not in data
-                    or "adjacency" not in data
-                ):
-                    error_msg = (
-                        f"Invalid JSON format in {graph_name}\n\n"
-                        "Expected networkx adjacency format with 'nodes' and 'adjacency' keys.\n"
-                        "This file appears to be in a different format (possibly a tree/node format).\n\n"
-                        "Only JSON files exported from the Ariadne tracer can be analyzed.\n"
-                        "Test fixture files (test_*.json) are for unit testing only."
-                    )
-                    messagebox.showerror("Invalid File Format", error_msg)
-                    self._close_loading_window()
-                    self.load_button.config(state="normal")
-                    self.settings_button.config(state="normal")
-                    return
-
-                graph = json_graph.adjacency_graph(data)
-
-            self._start_file_progress(i, len(self.tree_paths), graph_name)
-
-            # Compact tree geometries for the interactive HTML hover panel.
-            hover_trees = {}
-
-            # perform analysis in the background so Tk stays responsive
-            try:
-                results, front, randoms, results_3d, front_3d, randoms_3d = (
-                    self._run_in_background(
-                        analyze,
-                        graph,
-                        enable_3d=config.enable_3d_analysis,
-                        n_random=500,
-                        tree_payloads=hover_trees,
-                        phase_label="Computing Pareto front...",
-                        indeterminate=False,
-                        uses_progress=True,
-                        progress_kind="front",
-                        progress_arg="front_progress_callback",
-                    )
-                )
-            except Exception:
-                logging.exception("Analysis failed for %s", graph_name)
-                messagebox.showerror(
-                    "Analysis failed",
-                    f"Could not analyze {graph_name}.\n\n"
-                    "See the console/log for details.",
-                )
-                self._close_loading_window()
-                self.load_button.config(state="normal")
-                self.settings_button.config(state="normal")
-                return
-
-            # Local region classification (2D only). Reuses the front and the
-            # straightened-tree reference already computed by analyze().
-            # It is optional so the Pareto report can omit these six columns.
-            if getattr(self, "run_classification", True):
-                try:
-                    sampling_results = self._run_in_background(
-                        classify_region,
-                        graph.to_undirected(),
-                        front,
-                        [results["Total root length"], results["Travel distance"]],
-                        n_samples=self.n_samples,
-                        region_factor=self.region_factor,
-                        save_html_path=sampling_path,
-                        scale_factor=self.length_scale_factor,
-                        unit=self.length_scale_unit,
-                        verbose=False,
-                        phase_label="Generating semi-random trees...",
-                        indeterminate=False,
-                        uses_progress=True,
-                    )
-                except Exception:
-                    logging.exception(
-                        "Region classification failed for %s", graph_name
-                    )
-                    sampling_results = {
-                        field: None
-                        for field in REGION_CLASSIFICATION_FIELDS
-                    }
-                results.update(sampling_results)
-
-            # Split digitized RSA measurements from Pareto/straightened results.
-            rsa_results, pareto_results = split_analysis_results(results)
-            rsa_results["filename"] = graph_name_noext
-            pareto_results["filename"] = graph_name_noext
-            if config.enable_3d_analysis:
-                results_3d["filename"] = graph_name_noext
-
-            scaled_rsa_results = scaling.apply_scaling_transformation(
-                rsa_results, self.length_scale_factor
-            )
-            scaled_pareto_results = scaling.apply_scaling_transformation(
-                pareto_results, self.length_scale_factor
-            )
-
-            # Write the digitized-RSA report.
-            with open(
-                report_rsa_dest, "a", encoding="utf-8", newline=""
-            ) as csvfile:
-                w = csv.DictWriter(csvfile, fieldnames=scaled_rsa_results.keys())
-                if i == 1:  # Write header only for the first file
-                    w.writeheader()
-                w.writerow(scaled_rsa_results)
-
-            # Write the Pareto-analysis report.
-            with open(
-                report_pareto_dest, "a", encoding="utf-8", newline=""
-            ) as csvfile:
-                w = csv.DictWriter(
-                    csvfile, fieldnames=scaled_pareto_results.keys()
-                )
-                if i == 1:
-                    w.writeheader()
-                w.writerow(scaled_pareto_results)
-
-            # Write the optional 3D Pareto report.
-            if config.enable_3d_analysis:
-                scaled_results_3d = scaling.apply_scaling_transformation(
-                    results_3d, self.length_scale_factor
-                )
-                with open(
-                    report_3d_dest, "a", encoding="utf-8", newline=""
-                ) as csvfile:
-                    w = csv.DictWriter(
-                        csvfile, fieldnames=scaled_results_3d.keys()
-                    )
-                    if i == 1:
-                        w.writeheader()
-                    w.writerow(scaled_results_3d)
-
-            # debug
-            logging.debug(f"PR length: {results['PR length']}")
-            logging.debug(f"Tortuosity: {results['Tortuosity']}")
-            logging.debug(f"Total root length: {results['Total root length']}")
-            logging.debug(
-                f"Average travel distance: {results['Travel distance']}"
-            )
-            logging.debug(
-                f"Total root length (random): {results['Total root length (random)']}"
-            )
-            logging.debug(
-                f"Average travel distance (random): {results['Travel distance (random)']}"
-            )
-
-            self._finish_file_progress()
-
-            # make pareto plot and save
-            write_pareto_outputs(
-                front,
-                [results["Total root length"], results["Travel distance"]],
-                randoms,
-                results["Total root length (random)"],
-                results["Travel distance (random)"],
-                pareto_path,
-                hover_trees=hover_trees,
-            )
-
-            # make 3D pareto plot and save (only when enabled)
-            if config.enable_3d_analysis:
-                quantify.plot_all_3d(
-                    front_3d,
-                    [
-                        results_3d["Total root length"],
-                        results_3d["Travel distance"],
-                        results_3d["Path tortuosity"],
-                    ],
-                    randoms_3d,
-                    results_3d["Total root length (random)"],
-                    results_3d["Travel distance (random)"],
-                    results_3d["Path tortuosity (random)"],
-                    pareto_3d_path,
-                )
-
-            print(f"Processed file {i}/{len(self.tree_paths)}")
-            i += 1
-
-        # Close the progress window and re-enable buttons
-        self._close_loading_window()
-        self.load_button.config(state="normal")
-        self.settings_button.config(state="normal")
-
-        # show confirmation message
-        print("Finished.")
-
-        # Show completion dialog with output locations
-        csv_report_lines = (
-            f"  • RSA measurements CSV: {report_rsa_dest.name}\n"
-            f"  • Pareto analysis CSV: {report_pareto_dest.name}\n"
-        )
-        if config.enable_3d_analysis:
-            csv_report_lines += f"  • 3D Pareto CSV: {report_3d_dest.name}\n"
-
-        completion_msg = (
-            f"Analysis Complete!\n\n"
-            f"Processed {len(self.tree_paths)} file(s)\n\n"
-            f"Output folder: {self.output_path}\n\n"
-            f"Generated files:\n"
-            f"{csv_report_lines}"
-            f"  • Pareto plots: {len(self.tree_paths)} set(s) of PNG/SVG/HTML\n"
-            f"  • Sampling plots: {len(self.tree_paths)} HTML file(s)\n"
-            f"  • Interactive plots use the shared plotly.min.js in this folder\n\n"
-            f"You can now open the output folder to view results."
-        )
-        messagebox.showinfo("Analysis Complete", completion_msg)
-
-    def clear(self):
-        """Clean up a previously imported file."""
-        # take care of self.path, self.results, buttons, etc
-        pass
-
 
 def main():
     base = tk.Tk()

@@ -1,9 +1,9 @@
-# Ariadne 0.3.5
+# Ariadne 0.3.6
 
 [![Stable version](https://img.shields.io/pypi/v/ariadne-roots?label=stable "Stable version")](https://pypi.org/project/ariadne-roots/)
 [![Latest pre-release](https://img.shields.io/github/v/release/jazzsta/AriadneFork?include_prereleases&label=pre-release)](https://github.com/jazzsta/AriadneFork/releases)
 
-**Current development version:** `0.3.5`
+**Current development version:** `0.3.6`
 
 🌱 is a small software package for analyzing images of _Arabidopsis thaliana_ roots.
 
@@ -33,18 +33,18 @@
 
 | Document | Description                                                                     |
 |----------|---------------------------------------------------------------------------------|
-| [Scientific Methods](https://github.com/jazzsta/AriadneFork/blob/v0.3.5/docs/scientific-methods.md) | Pareto optimality calculations, mathematical formulas, and academic references  |
-| [Output Fields Reference](https://github.com/jazzsta/AriadneFork/blob/v0.3.5/docs/output-fields.md) | Complete reference for all CSV output fields with units and interpretation      |
-| [Ariadne 0.3 Research Notebook](https://github.com/jazzsta/AriadneFork/blob/v0.3.5/Ariadne0.3_Exploration.ipynb) | Reproducible pareto fronts, random null models and sampling figures |
+| [Scientific Methods](https://github.com/jazzsta/AriadneFork/blob/v0.3.6/docs/scientific-methods.md) | Pareto optimality calculations, mathematical formulas, and academic references  |
+| [Output Fields Reference](https://github.com/jazzsta/AriadneFork/blob/v0.3.6/docs/output-fields.md) | Complete reference for all CSV output fields with units and interpretation      |
+| [Ariadne 0.3 Research Notebook](https://github.com/jazzsta/AriadneFork/blob/v0.3.6/Ariadne0.3_Exploration.ipynb) | Reproducible pareto fronts, random null models and sampling figures |
 
-For citing the underlying methods, see the [References](#references) section or the [Scientific Methods](https://github.com/jazzsta/AriadneFork/blob/v0.3.5/docs/scientific-methods.md) documentation.
+For citing the underlying methods, see the [References](#references) section or the [Scientific Methods](https://github.com/jazzsta/AriadneFork/blob/v0.3.6/docs/scientific-methods.md) documentation.
 
 ## Installation
 
 Ariadne is installed as a Python package called `ariadne-roots`. We recommend using a package manager and creating an isolated environment for `ariadne-roots` and its dependencies.
 You can find the latest version of `ariadne-roots` on the [Releases](https://github.com/jazzsta/AriadneFork/releases) page.
 
-> **Version note — Ariadne 0.3.5 is not on PyPI yet.** The `pip`, `uv add`, and `uvx` commands below install the older PyPI release (0.2.x), not Ariadne 0.3.5. To install 0.3.5, clone the repository and run it from source:
+> **Version note - Ariadne 0.3.6 is not on PyPI yet.** The `pip`, `uv add`, and `uvx` commands below install the latest PyPI release, not Ariadne 0.3.6. To install 0.3.6, clone the repository and run it from source:
 >
 > ```sh
 > git clone https://github.com/jazzsta/AriadneFork.git
@@ -184,7 +184,7 @@ Follow the instructions to install [Miniforge3](https://github.com/conda-forge/m
     pip install --pre ariadne-roots  # Use --pre to include pre-release versions
     ```
     - Omit the `--pre` flag if you only want to install stable releases.
-    - **This installs the PyPI release (0.2.x), not Ariadne 0.3.5.** To use 0.3.5, clone the repository and run `uv sync` as described in the version note at the top of the installation section.
+    - **This installs the latest PyPI release, not Ariadne 0.3.6.** To use 0.3.6, clone the repository and run `uv sync` as described in the version note at the top of the installation section.
 
 
 ## Usage
@@ -247,7 +247,8 @@ Follow the instructions to install [Miniforge3](https://github.com/conda-forge/m
         - **3D Pareto:** enable *“-> Add path tortuosity to Pareto (3D, slower)”* to add path coverage as a third objective.
         - **Region classification:** enabled by default via *"-> Run region classification (adds report columns)"*. It estimates how much greedy optimization and which trade-off direction best describe each root.
         - **Classification samples:** number of semi-random architectures sampled per root (default `2000`).
-        - **Region factor:** size of the target ellipse around the actual tree (default `1.0`).
+        - **Region factor:** size of the target ellipse around the actual tree (default `1.0`; any positive finite value is accepted by both the GUI and the API).
+        - **Minimal length:** per-batch minimum lateral-root length in cm. It is auto-filled from the batch pre-analysis, can be edited, and is passed to the front, random baseline, and sampler; `0` is allowed for exploratory runs.
         - **Clustering:** for a single batch, enable *"-> Run clustering analysis (single batch only)"* to run Ward clustering with automatic `k` selection. Multiple batches automatically run PERMANOVA/PERMDISP instead.
         - Click **OK** to continue, or **Cancel** to keep the default values.
     - **Select input files**:
@@ -267,10 +268,11 @@ Follow the instructions to install [Miniforge3](https://github.com/conda-forge/m
     - An interactive region-sampling **HTML** report when region classification is enabled.
     - An interactive clustering **HTML** report for a single batch when clustering is enabled.
     - An interactive PERMANOVA/PERMDISP **HTML** report when more than one batch is analyzed.
-    - Up to three timestamped CSV reports:
+    - Up to four timestamped CSV reports:
         - `report_rsa_<timestamp>.csv`: digitized RSA measurements, without straightening, Pareto analysis, or random architectures.
         - `report_pareto_<timestamp>.csv`: Pareto analysis based on the straightened RSA, including the random baseline, tradeoff, and optional region classification.
         - `report_3d_<timestamp>.csv`: optional 3D Pareto analysis, written when 3D analysis is enabled.
+        - `report_infimum_<timestamp>.csv`: wide synthetic-front report with the overall infimum and, for multiple batches, each batch-wide common front.
     - A shared `plotly.min.js` used by the interactive HTML reports.
 
 The multivariate reports are named `clustering_<batch>_<timestamp>.html` and `permanova_<timestamp>.html`.
@@ -280,11 +282,22 @@ The multivariate reports are named `clustering_<batch>_<timestamp>.html` and `pe
 Ariadne compares 2D RSA costs in the **common excess-over-best objective space**:
 
 ```text
-x = L / L_best
+x = L / L_mst
 y = (D/N) / D_sat
 ```
 
-This removes the plant-specific absolute scale, so architectures with different overall sizes can be compared directly. No PCA or PCoA is performed; Euclidean distances in these two coordinates are used for the multivariate tests.
+This removes the plant-specific absolute scale, so architectures with different overall sizes can be compared directly. No PCA or PCoA is applied to the plotted coordinates. PERMANOVA uses the Euclidean distances between these two coordinates directly; PERMDISP uses scikit-bio’s internal PCoA ordination to compute group dispersions.
+
+#### Infimum and batch common fronts
+
+For every alpha on the 120-value front grid, Ariadne normalizes each RSA's front by that RSA's own `L_mst` and `D_sat`, then takes the componentwise minima of `L / L_mst` and `(D/N) / D_sat` across all RSAs. Missing alpha values inherit the previous non-empty point, so the synthetic front always has 120 points. This produces:
+
+- an **overall infimum front** across every analyzed RSA, drawn in black;
+- for multiple batches, a **batch-wide common front** for each batch, drawn as a dashed line in that batch's color.
+
+Both are synthetic summaries rather than individual RSAs, so they do not open the RSA hover panel. Every alpha is drawn as a visible marker on the synthetic front; hovering a marker shows the alpha value and both costs. The clustering report includes the overall infimum; the PERMANOVA/PERMDISP report includes the overall infimum and every batch-wide common front. Click a legend entry to toggle a front and double-click to isolate it.
+
+The same fronts are written to `report_infimum_<timestamp>.csv`: one column per alpha, the overall infimum in the first two rows (length ratios, then travel ratios), and one additional row pair per batch when several batches are analyzed. For example, three batches produce eight rows of 120 columns.
 
 #### Single batch: clustering
 
@@ -292,10 +305,11 @@ When exactly one batch is loaded and **“-> Run clustering analysis (single bat
 
 - colored cluster assignments,
 - cluster centroids,
-- Voronoi-like nearest-centroid frontiers,
+- Voronoi-like nearest-RSA guides,
+- the overall infimum front,
 - a cluster summary with counts and percentages.
 
-Click a cluster to toggle it and double-click to isolate it.
+Click a cluster to toggle it and double-click to isolate it. Hover any RSA point to see its interpolated $\alpha$, cluster, group, and common-space costs; click the infimum legend entry to toggle the synthetic front.
 
 #### Multiple batches: PERMANOVA and PERMDISP
 
@@ -304,15 +318,16 @@ When more than one batch is analyzed, Ariadne automatically runs PERMANOVA and P
 - global PERMANOVA and PERMDISP tests,
 - pairwise tests when at least one global test is significant,
 - Benjamini-Hochberg-adjusted pairwise p-values,
-- semi-transparent group hulls in the HTML report.
+- semi-transparent group hulls in the HTML report,
+- the overall infimum front in black and each batch-wide common front in its batch color.
 
-Click a batch label or legend entry to toggle it; double-click to isolate it. All interactive RSA reports also show the corresponding tree on hover, and holding left click magnifies it 3×.
+Click a batch label or legend entry to toggle it; double-click to isolate it. Click a front legend entry to toggle that synthetic line. All interactive RSA reports also show the corresponding tree on hover, and holding left click magnifies it 3×.
 
 **Note on classification:** If *"-> Run region classification (adds report columns)"* is unchecked, the six classification columns are omitted from `report_pareto_*.csv` and no sampling HTML is generated.
 
 **Note on Units:** If you configured scaling during analysis, lengths in the CSV reports are converted to your chosen units (e.g., mm, cm). Areas are converted with the squared scale factor, and inverse-length densities with its inverse. Pareto and sampling plots use dimensionless excess-over-best ratios instead.
 
-All CSV reports include a `filename` column.
+All per-root CSV reports include a `filename` column. The wide synthetic-front report is not a per-root table and has no header or filename column.
 
 #### RSA Measurements (`report_rsa_*.csv`)
 
@@ -327,10 +342,10 @@ These fields come directly from the digitized graph:
 - **Branched zone length:** Length from the insertion of the first lateral root to the insertion of the last lateral root along the primary root
 - **Apical zone length:** Length from the last lateral-root insertion to the primary-root tip
 - **Mean LR lengths:** Average length of all lateral roots
-- **Mean LR minimal distances:** Average Euclidean distance between each lateral-root tip and its insertion on its parent root
+- **Mean LR minimal lengths:** Average Euclidean distance between each lateral-root tip and its insertion on its parent root
 - **Median LR lengths:** Median length of all lateral roots
-- **Median LR minimal distances:** Median Euclidean distance between each lateral-root tip and its insertion on its parent root
-- **Sum LR minimal distances:** Sum of the Euclidean distances between each lateral-root tip and its insertion on its parent root
+- **Median LR minimal lengths:** Median Euclidean distance between each lateral-root tip and its insertion on its parent root
+- **sum LR minimal lengths:** Sum of the Euclidean distances between each lateral-root tip and its insertion on its parent root
 - **Mean LR angles:** Average lateral-root set-point angles relative to gravity
 - **Median LR angles:** Median lateral-root set-point angles relative to gravity
 - **LR count:** Number of lateral roots
@@ -338,7 +353,7 @@ These fields come directly from the digitized graph:
 - **Branched zone density:** Number of lateral roots divided by branched-zone length
 - **LR lengths:** Length of each individual lateral root
 - **LR angles:** Set-point angle of each individual lateral root relative to gravity
-- **LR minimal distance:** Euclidean distance between each lateral-root tip and its insertion on its parent root
+- **LR minimal lengths:** Euclidean distance between each lateral-root tip and its insertion on its parent root
 - **Barycenter x displacement:** Horizontal distance between the uppermost node and the barycenter of the convex hull
 - **Barycenter y displacement:** Vertical distance between the uppermost node and the barycenter of the convex hull
 - **Total minimal distance:** Sum of the primary-root base-to-tip straight-line distance and the straight-line distance from each lateral-root insertion to its tip
@@ -359,15 +374,17 @@ These fields use the straightened RSA and the generated Pareto/random architectu
 - **Number of tips:** Number of tips used for the average travel distance; total travel distance = average travel distance × number of tips
 - **Average travel distance (straightened):** Mean base-to-tip path length in the straightened network
 - **Alpha:** Trade-off value between growth and transport efficiency
-- **Scaling distance to front:** Pareto optimality value
+- **Scaling distance to front:** Multiplicative ε-indicator; `1` means on-front, `> 1` means dominated by the front, and `< 1` means the actual tree dominates the selected front point.
 - **Total root length (random):** Mean total root length of the randomized analytical baseline
 - **Average travel distance (random):** Mean base-to-tip path length of the randomized analytical baseline
 - **Alpha (random):** Trade-off value for the mean randomized analytical baseline
-- **Scaling distance to front (random):** Pareto optimality value for the mean randomized analytical baseline
-- **Tradeoff:** `Length_ratio / Distance_ratio`, comparing the actual straightened root's relative length and travel costs to the Steiner (length-optimal) and Satellite (transport-optimal) references
-- **Steiner_length / Steiner_distance:** Cost of the length-optimal architecture on the front
-- **Satellite_length / Satellite_distance:** Cost of the transport-optimal architecture on the front
-- **Length_ratio / Distance_ratio:** `actual_length / steiner_length` and `actual_distance / satellite_distance`
+- **scaling (random):** Multiplicative ε-indicator for the mean randomized analytical baseline
+- **Tradeoff:** `(actual_length / L_steiner) / (actual_distance / D_frontsat)`, comparing the actual straightened root to the greedy front’s length-optimal and constrained travel-optimal corners.<sup id="a3">[3](#f3)</sup>
+- **L_mst / D_sat:** Critical-node MST length and satellite tree mean direct base-to-tip travel used as the common objective-space normalizers. They are not used by `calculate_tradeoff()`.
+- **L_steiner / D_frontsat:** Front-resulting tradeoff references: the minimum-length and minimum-travel corners of the greedy front. `D_frontsat` is the constrained satellite point, not the direct satellite mean.
+- **Steiner_length / Steiner_distance:** Cost of the length-optimal point on the greedy front.
+- **Satellite_length / Satellite_distance:** Cost of the transport-optimal point on the greedy front.
+- **Length_ratio / Distance_ratio:** `actual_length / L_steiner` and `actual_distance / D_frontsat`, the two tradeoff components.
 - **Ramosity (straightened):** Ramosity computed on the straightened RSA, using the same tip-equalized sharing-overhead definition as the digitized `Ramosity`. Dimensionless.
 - **Centered Ramosity (straightened):** Centered Ramosity computed on the straightened RSA, `1 - L_total / T_total`. Dimensionless.
 
@@ -396,7 +413,7 @@ When **"-> Add path tortuosity to Pareto (3D, slower)"** is enabled during analy
 - **Total root length (random) / Travel distance (random) / Path tortuosity (random):** Random-baseline costs
 - **Corner costs (Steiner/Satellite/Coverage):** Reference values for optimal architectures at each corner of the Pareto surface
 
-For complete field descriptions, see the [Output Fields Reference](https://github.com/jazzsta/AriadneFork/blob/v0.3.5/docs/output-fields.md).
+For complete field descriptions, see the [Output Fields Reference](https://github.com/jazzsta/AriadneFork/blob/v0.3.6/docs/output-fields.md).
 
 ##### Keybinds
 * `Left-click`: place/select node. 
@@ -817,3 +834,5 @@ For any questions or further information, please contact:
 <b id="f1">1.</b> Chandrasekhar, Arjun, and Navlakha, Saket. "Neural arbors are Pareto optimal." _Proceedings of the Royal Society B_ 286.1902 (2019): 20182727. https://doi.org/10.1098/rspb.2018.2727 [↩](#a1)
 
 <b id="f2">2.</b> Conn, Adam, et al. "High-resolution laser scanning reveals plant architectures that reflect universal network design principles." _Cell Systems_ 5.1 (2017): 53-62. https://doi.org/10.1016/j.cels.2017.06.017 [↩](#a2)
+
+<b id="f3">3.</b> Conn, Adam, et al. "Network trade-offs and homeostasis in Arabidopsis shoot architectures." _PLOS Computational Biology_ 15.9 (2019): e1007325. https://doi.org/10.1371/journal.pcbi.1007325 [↩](#a3)

@@ -6,10 +6,10 @@ The 0.3.1 release still reported absolute 2D costs in the plots and kept the ana
 
 ## What Changes
 
-- **Common-space normalization.** Production 2D costs use `L / L_best` and `(D/N) / D_sat`.
+- **Common-space normalization.** Production 2D costs use `L / L_mst` and `(D/N) / D_sat`.
 - **Normalized analytical and randomized paths.** The 2D front, random baseline, and region-classification sampler evaluate candidates with the common-space cost.
-- **Normalized plots.** Static and interactive Pareto and sampling plots display `L / L_best` and `(D/N) / D_sat`.
-- **CSV coordinates.** The Pareto CSV retains absolute straightened costs and exposes `Length_ratio` and `Distance_ratio`.
+- **Normalized plots.** Static and interactive Pareto and sampling plots display `L / L_mst` and `(D/N) / D_sat`.
+- **CSV references.** The Pareto CSV retains absolute straightened costs, exposes `L_mst` and `D_sat` as common-space references, and exposes `L_steiner` and `D_frontsat` as the tradeoff references used by `Length_ratio` and `Distance_ratio`.
 - **Clustering.** Single-batch Ward clustering is reported in the common objective space with automatic silhouette-based `k` selection.
 - **PERMANOVA and PERMDISP.** Multi-batch comparisons use Euclidean distances in the common objective space, with global and pairwise permutation tests and Benjamini-Hochberg correction.
 - **Sampling defaults.** The default sampling count is 2000 and the default radius is 1.0.
