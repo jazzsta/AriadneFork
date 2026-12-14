@@ -69,7 +69,7 @@ Ariadne 0.3.6 uses a **tip-preserving analytical generator**. Every original tip
 - a minimum length / nude-zone constraint,
 - a basal-tip fallback when the closest tip is too close to the base.
 
-When the input has multiple connections to the root base, the generator adds a direct base-to-tip attachment as a candidate at every step. It does not preserve the actual number of basal roots and does not assign tips to pre-existing basal subtrees; the number of base children emerges from the optimization or random sampling. Every non-base attachment still remains binary.
+When the input has multiple connections to the root base, the generator adds a direct base-to-tip attachment as a candidate at every step. It does not necessarily preserve the actual number of basal roots; the number of base children emerges from the optimization or random sampling. Every non-base attachment still remains binary.
 
 The minimum-length / nude-zone value is a batch-level GUI setting. It is auto-filled from the shortest lateral-root length in the batch, can be edited, and is converted from centimetres to graph pixels using the configured scale. It is passed to the front generator, random baseline, and region-classification sampler. A value of 0 is allowed for exploratory runs and may produce zero-length edges and coincident nodes.
 
@@ -87,7 +87,7 @@ For a tree with total root length `L`, average travel distance `D_avg`, and weig
 Cost(α) = α · L / L_mst + (1 - α) · D_avg / D_sat
 ```
 
-Here `L_mst` is the Euclidean MST length spanning the critical nodes and `D_sat` is the satellite tree's mean direct base-to-tip distance. These are the fixed reference values for the common objective space.
+Here `L_mst` is the total length of the minimum spanning tree spanning (on the critical nodes) and `D_sat` is the satellite tree's mean direct base-to-tip distance. These are the fixed reference values for the common objective space.
 
 The analytical geometry receives cumulative travel `T`, but `α` is never transformed. Two travel divisors are evaluated:
 
