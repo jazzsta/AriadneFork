@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Equal-axis preference in HTML plots.** Common-space HTML reports now default to equal x/y data scaling (`yaxis.scaleanchor="x"`, `scaleratio=1`) and include an **Equal axes** button that disables the anchor and restores independent autoranging.
+- **Domination cleaning for infimum plots.** Interactive infimum/common-front traces hide dominated points and duplicate coordinates while `report_infimum_*.csv` keeps all 120 alpha pairs unchanged.
+
 ## [0.3.6] - 2026-12-13
 
 Ariadne 0.3.6 adds alpha-wise infimum fronts: a synthetic overall common front across RSAs and, for multiple batches, a batch-wide common front per batch.

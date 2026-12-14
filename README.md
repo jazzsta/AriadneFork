@@ -295,7 +295,7 @@ For every alpha on the 120-value front grid, Ariadne normalizes each RSA's front
 - an **overall infimum front** across every analyzed RSA, drawn in black;
 - for multiple batches, a **batch-wide common front** for each batch, drawn as a dashed line in that batch's color.
 
-Both are synthetic summaries rather than individual RSAs, so they do not open the RSA hover panel. Every alpha is drawn as a visible marker on the synthetic front; hovering a marker shows the alpha value and both costs. The clustering report includes the overall infimum; the PERMANOVA/PERMDISP report includes the overall infimum and every batch-wide common front. Click a legend entry to toggle a front and double-click to isolate it.
+Both are synthetic summaries rather than individual RSAs, so they do not open the RSA hover panel. The CSV keeps all 120 alpha coordinate pairs, while the plots hide dominated points and duplicate coordinates, drawing only the non-dominated markers; hovering a plotted marker shows its alpha value and both costs. The clustering report includes the overall infimum; the PERMANOVA/PERMDISP report includes the overall infimum and every batch-wide common front. Click a legend entry to toggle a front and double-click to isolate it.
 
 The same fronts are written to `report_infimum_<timestamp>.csv`: one column per alpha, the overall infimum in the first two rows (length ratios, then travel ratios), and one additional row pair per batch when several batches are analyzed. For example, three batches produce eight rows of 120 columns.
 
@@ -321,7 +321,7 @@ When more than one batch is analyzed, Ariadne automatically runs PERMANOVA and P
 - semi-transparent group hulls in the HTML report,
 - the overall infimum front in black and each batch-wide common front in its batch color.
 
-Click a batch label or legend entry to toggle it; double-click to isolate it. Click a front legend entry to toggle that synthetic line. All interactive RSA reports also show the corresponding tree on hover, and holding left click magnifies it 3×.
+Click a batch label or legend entry to toggle it; double-click to isolate it. Click a front legend entry to toggle that synthetic line. All interactive RSA reports also show the corresponding tree on hover, and holding left click magnifies it 3×. Common-space HTML plots default to equal x/y data scaling; use the **Equal axes** button to turn it off if you want to inspect the two axes with independent scaling.
 
 **Note on classification:** If *"-> Run region classification (adds report columns)"* is unchecked, the six classification columns are omitted from `report_pareto_*.csv` and no sampling HTML is generated.
 

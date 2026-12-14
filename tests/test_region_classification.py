@@ -353,6 +353,10 @@ def test_save_sampling_html_writes_interactive_plot(tmp_path):
     assert 'const trees = [{"p":[[0,0],[0,10]]' in text
     assert 'const actualTree = {"p":[[0,0],[0,10]]' in text
     assert "Actual (straightened) RSA" in text
+    assert "axis-scale-toggle" in text
+    assert "Equal axes:" in text
+    assert "scaleanchor" in text
+    assert "yaxis.scaleanchor" in text
     assert (tmp_path / "plotly.min.js").exists()
 
 

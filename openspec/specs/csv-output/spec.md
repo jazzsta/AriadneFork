@@ -105,3 +105,9 @@ The first two rows SHALL contain the overall infimum length ratios and travel ra
 - **WHEN** the synthetic-front CSV is written
 - **THEN** the writer raises `ValueError`
 
+#### Scenario: Plot cleaning does not alter the CSV
+- **GIVEN** a synthetic front containing dominated or duplicate points
+- **WHEN** the synthetic-front CSV is written
+- **THEN** all 120 alpha columns retain their original coordinate pairs
+- **AND** the plot-only domination cleaning does not change the file
+

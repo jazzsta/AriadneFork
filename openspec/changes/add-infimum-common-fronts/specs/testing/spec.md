@@ -17,6 +17,8 @@ The test suite SHALL verify the infimum calculation, the 120-point contract, the
 #### Scenario: Report traces
 - **WHEN** rendering tests build the clustering and PERMANOVA/PERMDISP figures
 - **THEN** they verify the `Infimum front` trace is present and toggleable
-- **AND** they verify every alpha is a visible marker with alpha/cost hover text
+- **AND** they verify dominated points and duplicate coordinates are omitted from plotted traces
+- **AND** they verify plotted markers retain alpha/cost hover text
 - **AND** they verify each batch common front uses the batch color
 - **AND** they verify the synthetic traces do not attach an RSA hover payload
+- **AND** they verify the wide infimum CSV still contains all 120 alpha pairs

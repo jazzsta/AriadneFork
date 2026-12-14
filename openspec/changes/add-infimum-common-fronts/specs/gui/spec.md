@@ -15,7 +15,7 @@ The Analyzer reports SHALL expose every synthetic infimum and batch common front
 - **THEN** only that synthetic front is hidden or shown
 
 #### Scenario: Inspect the alpha of a synthetic point
-- **GIVEN** a synthetic front with 120 alpha markers
+- **GIVEN** a synthetic front with non-dominated alpha markers
 - **WHEN** the user hovers over one marker
 - **THEN** the native hover label shows the alpha value
 - **AND** it shows the length and travel ratios

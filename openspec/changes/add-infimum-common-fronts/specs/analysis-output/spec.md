@@ -42,7 +42,7 @@ Ariadne SHALL compute one overall infimum across all analyzed RSAs and SHALL com
 
 ### Requirement: Synthetic Fronts in Multivariate Reports
 
-The clustering report SHALL display the overall infimum front. The PERMANOVA/PERMDISP report SHALL display the overall infimum front in black and each batch-wide common front as a dashed line in that batch's color. These traces SHALL be toggleable, SHALL NOT carry an RSA hover payload, and SHALL draw every alpha as a visible marker whose native hover label reports alpha and both costs.
+The clustering report SHALL display the overall infimum front. The PERMANOVA/PERMDISP report SHALL display the overall infimum in black and each batch-wide common front as a dashed line in that batch's color. Traces SHALL be toggleable, carry no RSA hover payload, and plot only non-dominated points, keeping the first duplicate. Plotted markers SHALL report their alpha and both costs on native hover. Plot cleaning SHALL NOT modify the 120-point CSV front.
 
 #### Scenario: Clustering overlay
 - **WHEN** the single-batch clustering HTML report is written
@@ -61,7 +61,10 @@ The clustering report SHALL display the overall infimum front. The PERMANOVA/PER
 - **AND** the native hover label reports the alpha value
 - **AND** it reports the length and travel ratios
 
-#### Scenario: Every alpha is a visible marker
-- **WHEN** a synthetic front has 120 alpha points
-- **THEN** the report draws 120 visible markers on that trace
-- **AND** each marker uses the front's line color
+#### Scenario: Dominated points are hidden in plots
+- **GIVEN** a synthetic front containing dominated points or duplicate coordinates
+- **WHEN** the report draws that synthetic front
+- **THEN** dominated points are omitted from the trace
+- **AND** duplicate coordinates are drawn only once
+- **AND** each remaining marker uses the front's line color
+- **AND** its native hover label reports the retained point's alpha and both costs

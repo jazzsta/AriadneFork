@@ -10,7 +10,7 @@
 - [x] 2.2 Write `report_infimum_<timestamp>.csv` with 120 columns and one row pair per front.
 - [x] 2.3 Add the overall infimum to the clustering figure.
 - [x] 2.4 Add the overall infimum and batch common fronts to the PERMANOVA/PERMDISP figure.
-- [x] 2.5 Keep front traces toggleable, draw every alpha as a marker, and show alpha/costs on native hover without an RSA hover payload.
+- [x] 2.5 Keep front traces toggleable, hide dominated points in plots while leaving the 120-pair CSV unchanged, and show alpha/costs on native hover without an RSA hover payload.
 - [x] 2.6 Show each RSA's interpolated alpha in the clustering hover label.
 
 ## 3. Documentation

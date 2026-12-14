@@ -65,6 +65,41 @@ def alpha_label_list(
     return values
 
 
+def non_dominated_front_indices(points: Any) -> list[int]:
+    """Return indices of the non-dominated points for plotting.
+
+    A point is dominated when another point has no larger coordinates in
+    either objective and is strictly smaller in at least one. Exact duplicate
+    points are kept only at their first occurrence. The input sequence is not
+    modified; the infimum CSV continues to use the full 120-point front.
+    """
+    array = as_points(points)
+    if array.ndim != 2 or array.shape[1] != 2:
+        raise ValueError("front points must be a 2-D array of (L, D) pairs")
+    keep: list[int] = []
+    n = len(array)
+    for index in range(n):
+        x_i = float(array[index, 0])
+        y_i = float(array[index, 1])
+        dominated = False
+        for other in range(n):
+            if other == index:
+                continue
+            x_j = float(array[other, 0])
+            y_j = float(array[other, 1])
+            if x_j <= x_i and y_j <= y_i:
+                if x_j < x_i or y_j < y_i:
+                    dominated = True
+                    break
+                if other < index:
+                    # Identical point: keep only the first occurrence.
+                    dominated = True
+                    break
+        if not dominated:
+            keep.append(index)
+    return keep
+
+
 def _front_line_trace_specs(
     infimum_front: Any | None = None,
     common_fronts: Mapping[Any, Any] | None = None,
@@ -74,8 +109,9 @@ def _front_line_trace_specs(
     """Build Plotly traces for synthetic infimum/common fronts.
 
     These traces summarize several RSAs, so they carry no RSA hover payload.
-    They do show every alpha as a visible marker and report the alpha value
-    together with the two costs in the native Plotly hover label.
+    They plot only non-dominated points (and the first copy of any duplicate)
+    while hovering over each plotted marker reports its alpha value and both
+    costs. The source front used by the CSV is not modified.
     """
     specs: list[dict[str, Any]] = []
 
@@ -92,6 +128,12 @@ def _front_line_trace_specs(
                 raise ValueError(
                     "alphas length must match the front point count"
                 )
+        keep = non_dominated_front_indices(array)
+        if not keep:
+            return
+        array = array[keep]
+        if alpha_text is not None:
+            alpha_text = [alpha_text[index] for index in keep]
         if alpha_text is None:
             customdata = [
                 [float(point[0]), float(point[1])]
@@ -193,6 +235,101 @@ def calculate_plot_buffer(base_min, base_max, buffer_percent=0.20, min_buffer=1.
     data_range = abs(base_max - base_min)
     buffer = max(data_range * buffer_percent, min_buffer)
     return (base_min - buffer, base_max + buffer)
+
+
+AXIS_SCALE_BUTTON_ID = "axis-scale-toggle"
+
+
+def axis_scale_toggle_script(
+    div_id: str, *, create_button: bool = False
+) -> str:
+    """Return JavaScript for the equal-axis-scale toggle button.
+
+    The toggle starts enabled: the y axis is anchored to the x axis with a
+    scale ratio of one. Turning it off removes the anchor and restores
+    independent autoranging so the axes may be skewed for inspection.
+    """
+    template = r"""
+(function () {
+  const divId = __DIV_ID__;
+  const createButton = __CREATE_BUTTON__;
+  let equal = true;
+
+  function attach() {
+    const gd = document.getElementById(divId);
+    if (!gd || !window.Plotly || !gd._fullLayout) return false;
+    let button = document.getElementById("axis-scale-toggle");
+    if (!button && createButton) {
+      button = document.createElement("button");
+      button.id = "axis-scale-toggle";
+      button.type = "button";
+      button.style.cssText =
+        "position:fixed;top:10px;left:10px;z-index:10000;" +
+        "padding:6px 10px;border:1px solid #c7ced8;border-radius:7px;" +
+        "background:#ffffff;color:#20242a;font:600 12px 'Segoe UI',sans-serif;" +
+        "cursor:pointer;box-shadow:0 2px 8px rgba(28,36,48,0.12);";
+      document.body.appendChild(button);
+    }
+    if (!button) return false;
+    if (button.dataset.axisScaleBound === "1") return true;
+    button.dataset.axisScaleBound = "1";
+
+    function render() {
+      button.textContent = "Equal axes: " + (equal ? "ON" : "OFF");
+      button.setAttribute("aria-pressed", equal ? "true" : "false");
+      if (createButton) {
+        button.style.borderColor = equal ? "#9fd2b3" : "#c7ced8";
+        button.style.background = equal ? "#edf8f1" : "#ffffff";
+        button.style.color = equal ? "#1d7a46" : "#20242a";
+      }
+    }
+
+    function apply(enabled) {
+      equal = Boolean(enabled);
+      if (equal) {
+        Plotly.relayout(gd, {
+          "yaxis.scaleanchor": "x",
+          "yaxis.scaleratio": 1,
+        });
+      } else {
+        Plotly.relayout(gd, {
+          "yaxis.scaleanchor": null,
+          "yaxis.scaleratio": null,
+          "xaxis.autorange": true,
+          "yaxis.autorange": true,
+        });
+      }
+      render();
+    }
+
+    button.addEventListener("click", function () {
+      apply(!equal);
+    });
+    // Apply the initial preference even on pages rendered before this layout
+    // default existed.
+    apply(true);
+    return true;
+  }
+
+  let attempts = 0;
+  function attempt() {
+    if (attach()) return;
+    attempts += 1;
+    if (attempts < 100) {
+      window.setTimeout(attempt, 50);
+    }
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", attempt);
+  } else {
+    attempt();
+  }
+})();
+"""
+    return (
+        template.replace("__DIV_ID__", json.dumps(div_id))
+        .replace("__CREATE_BUTTON__", "true" if create_button else "false")
+    )
 
 
 def save_pareto_html(
@@ -325,7 +462,11 @@ def save_pareto_html(
         hovermode="closest",
         dragmode="zoom",
         xaxis=dict(range=[x_min, x_max]),
-        yaxis=dict(range=[y_min, y_max]),
+        yaxis=dict(
+            range=[y_min, y_max],
+            scaleanchor="x",
+            scaleratio=1,
+        ),
         margin=dict(l=70, r=30, t=60, b=60),
         autosize=True,
     )
@@ -342,20 +483,26 @@ def save_pareto_html(
     if len(front_tree_payloads) != len(front_x):
         front_tree_payloads = []
 
-    post_script = None
+    post_scripts = []
     if random_tree_payloads or front_tree_payloads or actual_tree_payload:
-        post_script = tree_hover_script(
-            random_tree_payloads,
-            actual_tree_payload,
-            trees_trace_name="Random trees",
-            actual_trace_name="Actual tree",
-            trees_title_prefix="Random RSA",
-            actual_title="Actual RSA",
-            front_trees=front_tree_payloads,
-            front_trace_name="Pareto front",
-            front_title_prefix="Front RSA",
+        post_scripts.append(
+            tree_hover_script(
+                random_tree_payloads,
+                actual_tree_payload,
+                trees_trace_name="Random trees",
+                actual_trace_name="Actual tree",
+                trees_title_prefix="Random RSA",
+                actual_title="Actual RSA",
+                front_trees=front_tree_payloads,
+                front_trace_name="Pareto front",
+                front_title_prefix="Front RSA",
+            )
         )
-
+    post_scripts.append(
+        axis_scale_toggle_script(
+            "ariadne-pareto-plot", create_button=True
+        )
+    )
     destination = Path(dest)
     destination.parent.mkdir(parents=True, exist_ok=True)
     fig.write_html(
@@ -363,7 +510,8 @@ def save_pareto_html(
         include_plotlyjs="directory",
         full_html=True,
         config={"responsive": True, "displaylogo": False, "scrollZoom": True},
-        post_script=post_script,
+        post_script="\n".join(post_scripts),
+        div_id="ariadne-pareto-plot",
     )
 
 
@@ -1059,6 +1207,8 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=1.0,
         title_text=y_label,
         showgrid=True,
         zeroline=False,
+        scaleanchor="x",
+        scaleratio=1,
         row=1,
         col=1,
     )
@@ -1077,12 +1227,20 @@ def save_sampling_html(result, dest, scale_factor=1.0, region_factor=1.0,
 
     destination = Path(dest)
     destination.parent.mkdir(parents=True, exist_ok=True)
+    post_script = "\n".join(
+        [
+            sampling_post_script(trees, actual_tree),
+            axis_scale_toggle_script(
+                "ariadne-sampling-plot", create_button=True
+            ),
+        ]
+    )
     fig.write_html(
         str(destination),
         include_plotlyjs="directory",
         full_html=True,
         config={"responsive": True, "displaylogo": False, "scrollZoom": True},
-        post_script=sampling_post_script(trees, actual_tree),
+        post_script=post_script,
         div_id="ariadne-sampling-plot",
     )
 
@@ -1347,7 +1505,12 @@ def clustering_figure(
             xanchor="center",
         ),
         xaxis=dict(title=x_label, zeroline=False),
-        yaxis=dict(title=y_label, zeroline=False),
+        yaxis=dict(
+            title=y_label,
+            zeroline=False,
+            scaleanchor="x",
+            scaleratio=1,
+        ),
         hovermode="closest",
         dragmode="zoom",
         legend=dict(
@@ -2066,6 +2229,8 @@ def objective_space_figure(
             range=[min(0.995, y_min - 0.005), y_max + 0.012],
             tickformat=".3f",
             zeroline=False,
+            scaleanchor="x",
+            scaleratio=1,
         ),
         hovermode="closest",
         dragmode="zoom",
@@ -2433,9 +2598,11 @@ def html_page(
     plot_html: str,
     panel_html: str,
     extra_script: str = "",
+    plot_div_id: str = "quantify-cos-plot",
 ) -> str:
     safe_title = html.escape(page_title)
     safe_subtitle = html.escape(subtitle)
+    axis_script = axis_scale_toggle_script(plot_div_id)
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -2518,6 +2685,29 @@ span[data-group] {{ cursor: pointer; }}
 }}
 .badge.sig {{ color: var(--green); background: #e5f5eb; }}
 .badge.ns {{ color: var(--muted); background: #eef1f4; }}
+.plot-controls {{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}}
+.axis-toggle {{
+  appearance: none;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  color: var(--ink);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}}
+.axis-toggle:hover {{ border-color: #9aa6b5; background: #f8fafc; }}
+.axis-toggle[aria-pressed="true"] {{
+  color: var(--green);
+  border-color: #9fd2b3;
+  background: #edf8f1;
+}}
 @media (max-width: 760px) {{
   .layout {{ flex-direction: column; }}
   .panel {{ flex: 1 1 auto; max-width: none; width: 100%; }}
@@ -2528,12 +2718,20 @@ span[data-group] {{ cursor: pointer; }}
 <header>
   <h1>{safe_title}</h1>
   <p class="subtitle">{safe_subtitle}</p>
+  <div class="plot-controls">
+    <button id="axis-scale-toggle" class="axis-toggle" type="button"
+            aria-pressed="true">Equal axes: ON</button>
+    <span class="note">Default uses equal x/y units; click to allow independent scaling.</span>
+  </div>
 </header>
 <div class="layout">
   <main class="plot">{plot_html}</main>
   <aside class="panel">{panel_html}</aside>
 </div>
 {extra_script}
+<script>
+{axis_script}
+</script>
 </body>
 </html>
 """

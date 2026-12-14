@@ -1035,6 +1035,10 @@ def test_save_pareto_html_embeds_hover_tree_payloads(tmp_path):
     assert '"Front RSA #1"' in text
     assert '"Actual RSA"' in text
     assert "Alpha: %{customdata:.4f}" in text
+    assert "axis-scale-toggle" in text
+    assert "Equal axes:" in text
+    assert "scaleanchor" in text
+    assert "yaxis.scaleanchor" in text
     assert (tmp_path / "plotly.min.js").exists()
 
 

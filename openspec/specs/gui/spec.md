@@ -99,9 +99,32 @@ The Analyzer reports SHALL expose every synthetic infimum and batch common front
 - **THEN** only that synthetic front is hidden or shown
 
 #### Scenario: Inspect the alpha of a synthetic point
-- **GIVEN** a synthetic front with 120 alpha markers
+- **GIVEN** a synthetic front with non-dominated alpha markers
 - **WHEN** the user hovers over one marker
 - **THEN** the native hover label shows the alpha value
 - **AND** it shows the length and travel ratios
 - **AND** no RSA tree panel opens
+
+### Requirement: Equal-Axis HTML Plot Toggle
+
+Common-space interactive HTML plots SHALL default to equal x/y data scaling and SHALL provide an **Equal axes** button to toggle independent axis scaling. This applies to clustering, PERMANOVA/PERMDISP, Pareto, and sampling HTML reports.
+
+#### Scenario: Default equal scaling
+- **GIVEN** an interactive common-space HTML plot
+- **WHEN** the plot loads
+- **THEN** the y axis is anchored to the x axis with a scale ratio of 1
+- **AND** the **Equal axes** button reports `ON`
+
+#### Scenario: Disabling equal scaling
+- **GIVEN** an interactive HTML plot with equal scaling enabled
+- **WHEN** the user clicks the **Equal axes** button
+- **THEN** the axis anchor is removed
+- **AND** both axes autorange independently
+- **AND** the button reports `OFF`
+
+#### Scenario: Re-enabling equal scaling
+- **GIVEN** an interactive HTML plot with independent axis scaling
+- **WHEN** the user clicks the **Equal axes** button again
+- **THEN** the y axis is anchored to the x axis with a scale ratio of 1
+- **AND** the button reports `ON`
 

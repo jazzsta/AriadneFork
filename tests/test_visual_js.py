@@ -5,7 +5,11 @@ import plotly.graph_objects as go
 import pytest
 
 from ariadne_roots import quantify_cos, visual_js
-from ariadne_roots.analyze import write_clustering_html, write_permanova_html
+from ariadne_roots.analyze import (
+    write_clustering_html,
+    write_infimum_csv,
+    write_permanova_html,
+)
 from ariadne_roots.pareto_functions import DEFAULT_FRONT_ALPHAS
 
 
@@ -84,6 +88,21 @@ def test_nearest_label_grid_keeps_points_in_their_own_region():
     assert grid.tolist() == [[0, 1], [0, 1]]
 
 
+def test_figures_default_to_equal_axis_scale():
+    """Objective-space figures anchor y to x with a unit scale ratio."""
+    result = _cluster_result()
+    cluster = visual_js.clustering_figure(result)
+    assert cluster.layout.yaxis.scaleanchor == "x"
+    assert cluster.layout.yaxis.scaleratio == 1
+
+    points = np.array([[1.0, 1.1], [1.1, 1.3], [2.0, 2.1], [2.1, 2.3]])
+    objective = visual_js.objective_space_figure(
+        points, ["A", "A", "B", "B"]
+    )
+    assert objective.layout.yaxis.scaleanchor == "x"
+    assert objective.layout.yaxis.scaleratio == 1
+
+
 def test_clustering_figure_uses_the_labeled_point_guide():
     """The clustering figure names and colors the guide consistently."""
     result = _cluster_result()
@@ -98,9 +117,9 @@ def test_clustering_figure_uses_the_labeled_point_guide():
 
 
 def test_clustering_figure_includes_toggleable_infimum_front():
-    """Every infimum alpha is a visible marker with alpha/cost hover."""
+    """Non-dominated infimum points are visible with alpha/cost hover."""
     result = _cluster_result()
-    front = [(1.0, 1.0), (1.4, 1.2), (2.0, 2.0)]
+    front = [(1.0, 2.0), (1.4, 1.4), (2.0, 1.0)]
 
     figure = visual_js.clustering_figure(
         result,
@@ -117,7 +136,7 @@ def test_clustering_figure_includes_toggleable_infimum_front():
     assert trace.showlegend is True
     assert trace.marker.size == 5
     assert list(trace.x) == pytest.approx([1.0, 1.4, 2.0])
-    assert list(trace.y) == pytest.approx([1.0, 1.2, 2.0])
+    assert list(trace.y) == pytest.approx([2.0, 1.4, 1.0])
     assert trace.customdata[0][0] == "0.0000"
     assert trace.customdata[1][0] == "0.5000"
     assert "α = %{customdata[0]}" in trace.hovertemplate
@@ -125,8 +144,45 @@ def test_clustering_figure_includes_toggleable_infimum_front():
     assert "(D/N) / D_sat" in trace.hovertemplate
 
 
+def test_infimum_plot_cleaning_hides_dominated_points_but_keeps_csv(tmp_path):
+    """Visualization cleans dominated points; the CSV keeps all 120 pairs."""
+    result = _cluster_result()
+    raw_front = [(1.0, 1.0)] + [
+        (1.0 + index / 100.0, 2.0) for index in range(119)
+    ]
+
+    assert visual_js.non_dominated_front_indices(raw_front) == [0]
+    assert visual_js.non_dominated_front_indices(
+        [(1.0, 2.0), (1.0, 2.0), (2.0, 1.0)]
+    ) == [0, 2]
+
+    figure = visual_js.clustering_figure(
+        result,
+        infimum_front=raw_front,
+        front_alphas=DEFAULT_FRONT_ALPHAS,
+    )
+    trace = next(
+        trace
+        for trace in figure.data
+        if trace.name == visual_js.INFIMUM_FRONT_NAME
+    )
+    assert list(trace.x) == pytest.approx([1.0])
+    assert list(trace.y) == pytest.approx([1.0])
+    assert len(trace.customdata) == 1
+    assert trace.customdata[0][0] == "0.0000"
+
+    csv_path = tmp_path / "report_infimum.csv"
+    write_infimum_csv(raw_front, None, csv_path)
+    lines = csv_path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    assert len(lines[0].split(",")) == 120
+    assert len(lines[1].split(",")) == 120
+    assert lines[0].split(",")[0] == "1.0"
+    assert lines[1].split(",")[0] == "1.0"
+
+
 def test_infimum_front_draws_one_marker_per_default_alpha():
-    """All 120 default alphas get a marker and an alpha hover value."""
+    """A fully non-dominated 120-alpha front keeps all 120 markers."""
     result = _cluster_result()
     front = [
         (1.0 + index / 100.0, 2.0 - index / 100.0)
@@ -178,13 +234,13 @@ def test_cluster_k_script_keeps_the_infimum_front_for_every_k():
         x_label="L / L_mst",
         y_label="(D/N) / D_sat",
         div_id="quantify-cos-plot",
-        infimum_front=[(1.0, 1.0), (1.5, 1.4)],
+        infimum_front=[(1.0, 1.5), (1.5, 1.0)],
         front_alphas=[0.0, 0.5],
     )
 
     assert visual_js.INFIMUM_FRONT_NAME in script
     assert "[1.0,1.5]" in script.replace(" ", "")
-    assert "[1.0,1.4]" in script.replace(" ", "")
+    assert "[1.5,1.0]" in script.replace(" ", "")
     assert "0.5000" in script
     assert "customdata[5]" in script
 
@@ -206,10 +262,10 @@ def test_objective_space_figure_colors_overall_and_batch_fronts():
     figure = visual_js.objective_space_figure(
         points,
         groups,
-        infimum_front=[(1.0, 1.0), (1.5, 1.4), (2.0, 2.0)],
+        infimum_front=[(1.0, 2.0), (1.5, 1.4), (2.0, 1.0)],
         common_fronts={
-            "A": [(1.0, 1.0), (1.1, 1.05), (1.2, 1.1)],
-            "B": [(2.0, 2.0), (2.05, 2.1), (2.1, 2.2)],
+            "A": [(1.0, 1.2), (1.1, 1.1), (1.2, 1.0)],
+            "B": [(2.0, 2.2), (2.05, 2.1), (2.1, 2.0)],
         },
         front_alphas=[0.0, 0.5, 1.0],
     )
@@ -250,7 +306,7 @@ def test_clustering_html_passes_the_infimum_trace(tmp_path):
         destination,
         tree_payloads=[_tree_payload() for _ in range(4)],
         alpha_labels=[0.1, 0.2, 0.3, 0.4],
-        infimum_front=[(1.0, 1.0), (1.5, 1.3)],
+        infimum_front=[(1.0, 1.5), (1.5, 1.0)],
         front_alphas=[0.0, 0.5],
         include_plotlyjs="cdn",
     )
@@ -260,6 +316,10 @@ def test_clustering_html_passes_the_infimum_trace(tmp_path):
     assert '"hoverinfo":"skip"' in page
     assert "0.4000" in page
     assert "0.5000" in page
+    assert "axis-scale-toggle" in page
+    assert "Equal axes: ON" in page
+    assert "scaleanchor" in page
+    assert "yaxis.scaleanchor" in page
 
 
 def test_permanova_html_passes_overall_and_batch_fronts(tmp_path):
@@ -284,10 +344,10 @@ def test_permanova_html_passes_overall_and_batch_fronts(tmp_path):
         result,
         destination,
         tree_payloads=[_tree_payload() for _ in range(4)],
-        infimum_front=[(1.0, 1.0), (1.5, 1.3), (2.0, 2.1)],
+        infimum_front=[(1.0, 2.0), (1.5, 1.4), (2.0, 1.0)],
         common_fronts={
-            "A": [(1.0, 1.0), (1.1, 1.1), (1.1, 1.2)],
-            "B": [(2.0, 2.0), (2.05, 2.1), (2.1, 2.2)],
+            "A": [(1.0, 1.2), (1.1, 1.1), (1.2, 1.0)],
+            "B": [(2.0, 2.2), (2.05, 2.1), (2.1, 2.0)],
         },
         front_alphas=[0.0, 0.5, 1.0],
         include_plotlyjs="cdn",
@@ -298,3 +358,7 @@ def test_permanova_html_passes_overall_and_batch_fronts(tmp_path):
     assert visual_js.common_front_name("A") in page
     assert visual_js.common_front_name("B") in page
     assert "1.0000" in page
+    assert "axis-scale-toggle" in page
+    assert "Equal axes: ON" in page
+    assert "scaleanchor" in page
+    assert "yaxis.scaleanchor" in page

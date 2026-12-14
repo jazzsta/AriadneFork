@@ -196,7 +196,7 @@ The first pair of rows is the overall infimum across all analyzed RSAs. When at 
 
 For each alpha, the infimum is the componentwise minimum of the normalized length and travel values across the contributing RSAs. If no RSA has a front point at an alpha, the previous non-empty alpha point is carried forward. Leading gaps, if any, use the first available point, so every row pair contains exactly 120 finite coordinates.
 
-These rows describe synthetic summaries and do not correspond to individual RSAs. The interactive clustering and PERMANOVA/PERMDISP reports draw the same fronts without RSA hover payloads; every alpha is a visible marker whose native hover label reports the alpha value and both normalized costs.
+These rows describe synthetic summaries and do not correspond to individual RSAs. The CSV keeps all 120 alpha pairs. The interactive clustering and PERMANOVA/PERMDISP plots draw the same fronts without RSA hover payloads but hide dominated points and duplicate coordinates; each remaining marker's native hover label reports its alpha value and both normalized costs.
 
 ## 3D Pareto Analysis (`report_3d_<timestamp>.csv`, Optional)
 

@@ -8,7 +8,8 @@ The documentation SHALL describe the alpha-wise infimum formula, its normalizati
 - **WHEN** a reader opens `docs/scientific-methods.md`
 - **THEN** they find the componentwise infimum definition
 - **AND** they find how missing alpha values are filled
-- **AND** they find that every alpha is a visible marker with alpha/cost hover
+- **AND** they find that plots hide dominated points while the CSV retains all 120 alpha pairs
+- **AND** they find that plotted markers retain alpha/cost hover
 
 #### Scenario: CSV layout documented
 - **WHEN** a reader opens `docs/output-fields.md`
