@@ -27,7 +27,11 @@ PRECISION = 1e-6
 @pytest.fixture(scope="module")
 def plantB_day11_graph():
     """Load the real plantB_day11 root data as a NetworkX graph."""
-    file_path = Path("tests/data/_set1_day1_20230509-125420_014_plantB_day11.json")
+    file_path = (
+        Path(__file__).resolve().parent
+        / "data"
+        / "_set1_day1_20230509-125420_014_plantB_day11.json"
+    )
     with open(file_path, "r") as f:
         data = json.load(f)
     return json_graph.adjacency_graph(data)

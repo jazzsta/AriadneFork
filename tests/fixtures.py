@@ -1,5 +1,10 @@
+from pathlib import Path
+
 import networkx as nx
 import pytest
+
+
+DATA_DIR = Path(__file__).resolve().parent / "data"
 
 
 # ========== Helper Functions ==========
@@ -151,8 +156,7 @@ def edge_case_disconnected():
 
 @pytest.fixture
 def plantB_day11_json():
-    file_path = "tests/data/_set1_day1_20230509-125420_014_plantB_day11.json"
-    return file_path
+    return DATA_DIR / "_set1_day1_20230509-125420_014_plantB_day11.json"
 
 
 @pytest.fixture
@@ -258,8 +262,7 @@ def issue26_root_json():
     calc_len_LRs() and calc_len_LRs_with_distances() would crash with
     UnboundLocalError: local variable 'sub_top' referenced before assignment.
     """
-    file_path = "tests/data/test_issue26_230629PN005_0.json"
-    return file_path
+    return DATA_DIR / "test_issue26_230629PN005_0.json"
 
 
 # ========== Matt Platre Test Data (v0.1.0a1 bug report) ==========
@@ -271,7 +274,7 @@ def matt_etoh_exp1_plantB_day10_json():
 
     Small root system used to verify np.float64 serialization fix.
     """
-    return "tests/data/_set1_day1_20230206-153345_022_EtOH_EXP1_plantB_day10.json"
+    return DATA_DIR / "_set1_day1_20230206-153345_022_EtOH_EXP1_plantB_day10.json"
 
 
 @pytest.fixture
@@ -280,7 +283,7 @@ def matt_etoh_exp2_plantB_day11_json():
 
     Medium root system used to verify np.float64 serialization fix.
     """
-    return "tests/data/_set1_day1_20230320-154926_001_EtOH_EXP2_plantB_day11.json"
+    return DATA_DIR / "_set1_day1_20230320-154926_001_EtOH_EXP2_plantB_day11.json"
 
 
 @pytest.fixture
@@ -289,4 +292,4 @@ def matt_etoh_exp3_plantE_day11_json():
 
     Large root system (32KB) used to verify np.float64 serialization fix.
     """
-    return "tests/data/_set1_day1_20230509-125246_004_EtOH_EXP3_plantE_day11.json"
+    return DATA_DIR / "_set1_day1_20230509-125246_004_EtOH_EXP3_plantE_day11.json"
