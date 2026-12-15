@@ -709,9 +709,7 @@ def calculate_tradeoff(front, actual_tree):
     corners instead of the common-space objective normalizers. ``L_steiner``
     is the minimum total length on the front. ``D_frontsat`` is the minimum
     average travel on the front: the satellite-like corner that satisfies the
-    front's tip, branching, and minimum-length constraints. The common-space
-    references ``L_mst`` and ``D_sat`` belong to the plots and are not used
-    here.
+    front's tip, branching, and minimum-length constraints.
 
     Args:
         front: Dict of {alpha: [total_length, average_travel_distance]}
